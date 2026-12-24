@@ -59,28 +59,10 @@ forest_plot = function(x = NULL,
                               slab = labels, data = data_wide)
 
 
-  # summary estimate
-  summary.est <- cbind.data.frame("method" = c("Summary", "Prediction"),
-                                  "y"      = x$fit_sum[c("theta", "theta_pred[1]"), "50%"],
-                                  "lower"  = x$fit_sum[c("theta", "theta_pred[1]"), "2.5%"],
-                                  "upper"  = x$fit_sum[c("theta", "theta_pred[1]"), "97.5%"],
-                                  stringsAsFactors = FALSE)
-
-  # summary estimate
-  if(heterogeneity == TRUE) {
-    mcmc = coda::mcmc.list(rstan::As.mcmc.list(x$fit, pars = c("tau[1]")))
-    tau_int = HDInterval::hdi(mcmc, credMass = 0.95)
-    temp = matrix(round(c(x$fit_sum['tau[1]', 1], tau_int[1],
-                          x$fit_sum['tau[1]', "50%"], tau_int[2]), digits), ncol = 4)
-
-    summary.est <- cbind.data.frame("method" = c("Summary", "Prediction", "Heterogeneity"),
-                                    "y"      = c(x$fit_sum[c("theta", "theta_pred[1]"), "50%"], temp[, 3]),
-                                    "lower"  = c(x$fit_sum[c("theta", "theta_pred[1]"), "2.5%"], temp[, 2]),
-                                    "upper"  = c(x$fit_sum[c("theta", "theta_pred[1]"), "97.5%"], temp[, 4]),
-                                    stringsAsFactors = FALSE)
-  }
-
-
+  # summary estimate and prediction interval for a new study
+  summary.est <- data.frame("y"     = x$fit_sum[c("theta", "theta_pred[1]"), "50%"],
+                            "lower" = x$fit_sum[c("theta", "theta_pred[1]"), "2.5%"],
+                            "upper" = x$fit_sum[c("theta", "theta_pred[1]"), "97.5%"])
 
   ################################################################################
   # specify particular summary plotting functions:
@@ -135,9 +117,9 @@ forest_plot = function(x = NULL,
                                        raw.data$yi-q975*sqrt(raw.data$vi),
                                        raw.data$yi+q975*sqrt(raw.data$vi))
 
-  mlabtext[(Nstud + 2):(Nstud + 3),2] <- sprintf(format, summary.est$y[1:2])
+  mlabtext[(Nstud + 2):(Nstud + 3),2] <- sprintf(format, summary.est$y)
   mlabtext[(Nstud + 2):(Nstud + 3),3] <- sprintf(paste0("[",format,", ",format,"]"),
-                                                 summary.est$lower[1:2], summary.est$upper[1:2])
+                                                 summary.est$lower, summary.est$upper)
 
 
   horizl <- list(grid::gpar(col="black"), grid::gpar(col="darkgrey"), grid::gpar(col="black"))
@@ -153,16 +135,16 @@ forest_plot = function(x = NULL,
 
 
   res = forestplot::forestplot(labeltext = mlabtext,
-                               hrzl = horizl,
+                               hrzl_lines = horizl,
                                boxsize = boxsize,
                                new_page = TRUE,
                                align = c("l", "c", "c"),
                                is.summary=c(TRUE, rep(FALSE,Nstud), TRUE, TRUE),
-                               mean  = c(NA, raw.data$yi, summary.est[1:2,"y"]),
+                               mean  = c(NA, raw.data$yi, summary.est$y),
                                lower = c(NA, raw.data$yi - q975 * sqrt(raw.data$vi),
-                                         summary.est[1:2,"lower"]),
+                                         summary.est$lower),
                                upper = c(NA, raw.data$yi + q975 * sqrt(raw.data$vi),
-                                         summary.est[1:2,"upper"]),
+                                         summary.est$upper),
                                graphwidth = grid::unit(80, 'mm'),
                                txt_gp = forestplot::fpTxtGp(ticks = grid::gpar(cex=1),
                                                             xlab = grid::gpar(cex=0.9)),
@@ -174,14 +156,11 @@ forest_plot = function(x = NULL,
 
   # add heterogeneity phrase at bottom left:
   if (heterogeneity) {
-    tauFigures <- summary.est[3,c("y", "lower", "upper")]
-    tauFigures <- tauFigures[tauFigures > 0]
+    tau <- round(summarize_tau(x), digits)
     formatstring <- paste0("%.", digits, "f")
     tauphrase <- sprintf(paste0("Heterogeneity (tau): ",formatstring,
                                 " [",formatstring,", ",formatstring,"]"),
-                         summary.est[3,"y"],
-                         summary.est[3,"lower"],
-                         summary.est[3,"upper"])
+                         tau[["median"]], tau[["lower"]], tau[["upper"]])
 
     tvp <- grid::viewport(x=grid::unit(0.0, "npc"),
                           y=grid::unit(0.0, "npc"),

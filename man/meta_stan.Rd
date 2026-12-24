@@ -33,12 +33,12 @@ meta_stan(
 model. Options include  `normal`, `binomial`, and `Poisson`.}
 
 \item{mu_prior}{A numerical vector specifying the parameter of the normal prior
-density for baseline risks, first value is parameter for mean, second is for variance.
+density for baseline risks, first value is parameter for mean, second is for standard deviation.
 Default is c(0, 10).}
 
 \item{theta_prior}{A numerical vector specifying the parameter of the normal prior
 density for treatment effect estimate, first value is parameter for mean, second
-is for variance. Default is NULL.}
+is for standard deviation. Default is NULL.}
 
 \item{tau_prior}{A numerical value specifying the standard dev. of the prior density
 for heterogeneity stdev. Default is 0.5.}
@@ -49,7 +49,7 @@ half-cauchy prior.}
 
 \item{beta_prior}{A numerical vector specifying the parameter of the normal prior
 density for beta coefficients in a meta-regression model, first value is parameter for mean, second
-is for variance. Default is c(0, 100).}
+is for standard deviation. Default is c(0, 100).}
 
 \item{delta}{A numerical value specifying the upper bound of the a priori interval for
 treatment effect on odds ratio scale (\emph{Guenhan et al (2020)}). This is used to calculate

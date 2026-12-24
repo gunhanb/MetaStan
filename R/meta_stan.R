@@ -5,11 +5,11 @@
 #' @export
 #' @param data Data frame created by `create_MetaStan_dat`
 #' @param mu_prior A numerical vector specifying the parameter of the normal prior
-#' density for baseline risks, first value is parameter for mean, second is for variance.
+#' density for baseline risks, first value is parameter for mean, second is for standard deviation.
 #' Default is c(0, 10).
 #' @param theta_prior A numerical vector specifying the parameter of the normal prior
 #' density for treatment effect estimate, first value is parameter for mean, second
-#' is for variance. Default is NULL.
+#' is for standard deviation. Default is NULL.
 #' @param delta A numerical value specifying the upper bound of the a priori interval for
 #' treatment effect on odds ratio scale (\emph{Guenhan et al (2020)}). This is used to calculate
 #' a normal weakly informative prior.
@@ -21,7 +21,7 @@
 #' half-cauchy prior.
 #' @param beta_prior A numerical vector specifying the parameter of the normal prior
 #' density for beta coefficients in a meta-regression model, first value is parameter for mean, second
-#' is for variance. Default is c(0, 100).
+#' is for standard deviation. Default is c(0, 100).
 #' @param param Paramteriztaion used. The default is the `Smith` model suggested by
 #' Smith et al (1995). The alternative is `Higgins` is the common meta-analysis
 #' model (Simmonds and Higgins, 2014).
@@ -114,173 +114,86 @@ meta_stan = function(data = NULL,
                      warmup = 1000,
                      adapt_delta = 0.95,
                      ...) {
-  ################ check likelihood used
-  if(is.null(likelihood) == TRUE){
-    stop("Function argument \"likelihood\" must be specified !!!")
+  ################ check arguments
+  link <- option_to_code(likelihood, LIKELIHOOD_CODES, "likelihood")
+  tau_prior_dist_num <- option_to_code(tau_prior_dist, TAU_PRIOR_CODES, "tau_prior_dist")
+
+  if (!(param %in% c("Smith", "Higgins"))) {
+    stop("Function argument \"param\" must be equal to \"Smith\" or \"Higgins\" !!!")
   }
-
-  if (likelihood %in% c("binomial", "normal", "poisson") == FALSE) {
-    stop("Function argument \"likelihood\" must be equal to \"binomial\" or \"normal\" or \"poisson\"!!!")
-  }
-
-
-  ################ check prior for treatment effect parameter
-  if(is.null(delta) == TRUE & is.null(theta_prior) == TRUE){
+  if (is.null(delta) && is.null(theta_prior)) {
     stop("Function argument \"delta\" or \"theta_prior\" must be specified !!!")
   }
-
-  if(is.null(delta) == FALSE & is.null(theta_prior) == FALSE){
+  if (!is.null(delta) && !is.null(theta_prior)) {
     stop("Either \"delta\" OR \"theta_prior\" can be specified, but not both !!!")
   }
-
-  if(mreg == TRUE & is.null(cov) == TRUE){
+  if (mreg && is.null(cov)) {
     stop("Function argument \"cov\" argument must be specified, when \"mreg\" is TRUE !!!")
   }
-
-  ## Calculate standard deviation of theta_prior from delta
-  if(is.null(delta) == FALSE){
-    theta_prior[1] = 0
-    theta_prior[2] = (log(delta) - log(1/delta)) / (2 * 1.96)
+  if (mreg && !is.vector(cov)) {
+    stop("Function argument \"cov\" must be a vector: only one covariate is supported !!!")
   }
 
-  ################ check prior for heterogeneity parameter
-  if(is.null(tau_prior_dist) == TRUE){
-    stop("Function argument \"half-normal\" or \"uniform\" or \"half-cauchy\" must be specified !!!")
-  }
-
-  if(tau_prior_dist == "half-normal") { tau_prior_dist_num = 1 }
-  if(tau_prior_dist == "uniform")     { tau_prior_dist_num = 2 }
-  if(tau_prior_dist == "half-cauchy") { tau_prior_dist_num = 3 }
-
-  if(likelihood == "normal")   { link = 1 }
-  if(likelihood == "binomial") { link = 2 }
-  if(likelihood == "poisson")  { link = 3 }
-
-
-  ################ check data
-  data_wide = data$data_wide
-  data = data$data_long
-
-  if (!is.data.frame(data)) { stop("Data MUST be a data frame!!!") }
+  data_wide <- data$data_wide
+  data_long <- data$data_long
+  if (!is.data.frame(data_long)) { stop("Data MUST be a data frame!!!") }
 
   ################ prepare data
-  Nobs = nrow(data)
-
-  y <- array(rep(0,Nobs))
-  y_se <- array(rep(0,Nobs))
-  r   <- array(rep(0,Nobs))
-  n <- array(rep(1,Nobs))
-  count <- array(rep(0, Nobs))
-  exposure <- array(rep(0, Nobs))
-
-  if(likelihood == "binomial") {
-    r = data$responders
-    n = data$sampleSize
-  }
-  if(likelihood == "normal") {
-    y = data$mean
-    y_se = data$std.err
-  }
-  if(likelihood == "poisson") {
-    count = data$count
-    exposure = data$exposure
+  # Weakly informative prior: the odds ratio is between 1/delta and delta
+  # with 95% probability (Guenhan et al, 2020, Section 3.2)
+  if (!is.null(delta)) {
+    theta_prior <- c(0, (log(delta) - log(1/delta)) / (2 * 1.96))
   }
 
-  if(mreg == FALSE){
-    cov_matrix = matrix(rep(0, nrow(data_wide)), nrow = 1)
-  }
-  if(mreg == TRUE & is.vector(cov) == TRUE){
-    cov_matrix = matrix(cov, nrow = 1)
-  }
-
-  ncov = nrow(cov_matrix)
-
-  if(re == TRUE)   {re = 1}
-  if(re == FALSE)  {re = 0}
-  if(ncp == TRUE)  {ncp = 1}
-  if(ncp == FALSE) {ncp = 0}
-  if(mreg == TRUE)   {mreg = 1}
-  if(mreg == FALSE)  {mreg = 0}
-
-  ## Create a list to be used with Stan
-  stanDat <- list(Nobs = Nobs,
-                  t = rep(0:1, times = nrow(data_wide)),
-                  link = link,
-                  st = data$study,
-                  y = y,
-                  y_se = y_se,
-                  r = r,
-                  n = n,
-                  count = count,
-                  exposure = exposure,
-                  mu_prior = mu_prior,
-                  theta_prior = theta_prior,
-                  tau_prior = tau_prior,
-                  tau_prior_dist = tau_prior_dist_num,
-                  beta_prior = beta_prior,
-                  re = re,
-                  ncp = ncp,
-                  mreg = mreg,
-                  cov = cov_matrix,
-                  ncov = ncov)
-
-
-  if (param == "Smith") {
-  ## Fitting the model
-  fit = rstan::sampling(stanmodels$SMA,
-                        data = stanDat,
-                        chains = chains,
-                        iter = iter,
-                        warmup = warmup,
-                        control = list(adapt_delta = adapt_delta),
-                        ...)
+  # One row per covariate, one column per study (zeros without meta-regression)
+  if (mreg) {
+    cov_matrix <- matrix(cov, nrow = 1)
+  } else {
+    cov_matrix <- matrix(0, nrow = 1, ncol = nrow(data_wide))
   }
 
-  if (param == "Higgins") {
-  ## Fitting the model
-  fit = rstan::sampling(stanmodels$SMA_Higgins,
-                        data = stanDat,
-                        chains = chains,
-                        iter = iter,
-                        warmup = warmup,
-                        control = list(adapt_delta = adapt_delta),
-                        ...)
-  }
+  stanDat <- c(list(Nobs = nrow(data_long),
+                    t = rep(0:1, times = nrow(data_wide)),
+                    link = link,
+                    st = data_long$study),
+               prepare_outcome(data_long, likelihood),
+               list(mu_prior = mu_prior,
+                    theta_prior = theta_prior,
+                    tau_prior = tau_prior,
+                    tau_prior_dist = tau_prior_dist_num,
+                    beta_prior = beta_prior,
+                    re = as.numeric(re),
+                    ncp = as.numeric(ncp),
+                    mreg = as.numeric(mreg),
+                    cov = cov_matrix,
+                    ncov = nrow(cov_matrix)))
 
+  ################ fit the model
+  model <- switch(param,
+                  Smith   = stanmodels$SMA,
+                  Higgins = stanmodels$SMA_Higgins)
 
-  ## MODEL FINISHED
-  fit_sum <- rstan::summary(fit)$summary
-  Rhat.max <- max(fit_sum[,"Rhat"], na.rm=TRUE)
-  N_EFF.min <- min(fit_sum[,"n_eff"], na.rm=TRUE)
+  fit <- rstan::sampling(model,
+                         data = stanDat,
+                         chains = chains,
+                         iter = iter,
+                         warmup = warmup,
+                         control = list(adapt_delta = adapt_delta),
+                         ...)
 
-  if(Rhat.max > 1.1)
-    warning("Maximal Rhat > 1.1. Consider increasing meta_stan MCMC parameters.")
+  fit_sum     <- rstan::summary(fit)$summary
+  convergence <- check_convergence(fit, fit_sum)
 
-  ## finally include a check if the Stan NuTS sample had any
-  ## divergence in the sampling phase, these are not supposed to
-  ## happen and can often be avoided by increasing adapt_delta
-  sampler_params <- rstan::get_sampler_params(fit, inc_warmup=FALSE)
-  n_divergent <- sum(sapply(sampler_params, function(x) sum(x[,'divergent__'])) )
-  if(n_divergent > 0) {
-    warning(paste("In total", n_divergent, "divergent transitions occured during
-                  the sampling
-                  phase.\nPlease consider increasing adapt_delta closer to 1."))
-  }
-
-
-  out = list(fit = fit,
-             fit_sum = fit_sum,
-             data_wide = data_wide,
-             data_long = data,
-             stanDat = stanDat,
-             Rhat.max = Rhat.max,
-             N_EFF.min = N_EFF.min,
-             interval.type = interval.type,
-             tau_prior_dist = tau_prior_dist)
-
+  out <- list(fit = fit,
+              fit_sum = fit_sum,
+              data_wide = data_wide,
+              data_long = data_long,
+              stanDat = stanDat,
+              Rhat.max = convergence$Rhat.max,
+              N_EFF.min = convergence$N_EFF.min,
+              interval.type = interval.type,
+              tau_prior_dist = tau_prior_dist)
   class(out) <- "meta_stan"
 
   return(out)
-
 }
-

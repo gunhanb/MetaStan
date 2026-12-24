@@ -36,7 +36,7 @@ model. Options include "normal", "binomial", and "Poisson".}
 Options include "linear", "log-linear", "emax", and "sigmoidal".}
 
 \item{mu_prior}{A numerical vector specifying the parameter of the normal prior
-density for baseline risks, first value is parameter for mean, second is for variance.
+density for baseline risks, first value is parameter for mean, second is for standard deviation.
 Default is c(0, 10).}
 
 \item{Emax_prior}{A numerical vector specifying the parameter of the normal prior
@@ -44,7 +44,7 @@ density for Emax parameter, first value is parameter for mean, second
 is for standard deviation. Default is c(0, 10). Needed for emax and sigmoidal models.}
 
 \item{alpha_prior}{A numerical vector specifying the parameter of the normal prior
-density for the alpha parameter, first value is parameter for mean, second is for variance.
+density for the alpha parameter, first value is parameter for mean, second is for standard deviation.
 Default is c(0, 10). Needed for linear and linear log-dose models.}
 
 \item{tau_prior}{A numerical value specifying the standard dev. of the prior density

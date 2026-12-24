@@ -26,7 +26,14 @@ compare_MBMA <- function(model_list, digits = 2, ...) {
     loo_list <- lapply(1:length(log_lik_list), function(j) {
       loo::loo(log_lik_list[[j]], r_eff = r_eff_list[[j]])
     })
-    res = loo::loo_compare(loo_list, ...)[,7:8]
+    comparison <- loo::loo_compare(loo_list, ...)
+
+    # Select by name: the column positions depend on the version of loo.
+    # Since loo 2.10.0, model names are in a column instead of the row names.
+    res <- as.matrix(as.data.frame(comparison)[, c("looic", "se_looic")])
+    if ("model" %in% colnames(comparison)) {
+      rownames(res) <- comparison[["model"]]
+    }
 
     return(round(res, digits))
 
