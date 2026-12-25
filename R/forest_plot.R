@@ -2,7 +2,9 @@
 #'
 #' Takes a \code{meta_stan} object which is obtained by function \code{meta_stan} and plot
 #' a forestplot, showing individual estimates along with their 95 percent credible intervals,
-#' resulting effect estimate and prediction interval.
+#' resulting effect estimate and prediction interval. The effects are log odds ratios
+#' (binomial), mean differences (normal) or log rate ratios (Poisson likelihood). For
+#' fixed-effects models, there is no prediction interval and no heterogeneity estimate.
 #'
 #' @param x A \code{meta_stan} object.
 #' @param labels Optional vector with labels for the studies (publication author/year).
@@ -51,18 +53,16 @@ forest_plot = function(x = NULL,
 
   Nstud = nrow(data_wide)
   if(is.null(labels)) {labels = paste("Study ID:", 1:Nstud)}
-  data_wide$labels = labels
 
-  raw.data <- metafor::escalc(measure = "OR",
-                              ai = r2, n1i = n2,
-                              ci = r1, n2i = n1,
-                              slab = labels, data = data_wide)
+  raw.data <- observed_effects(x$stanDat)
 
-
-  # summary estimate and prediction interval for a new study
-  summary.est <- data.frame("y"     = x$fit_sum[c("theta", "theta_pred[1]"), "50%"],
-                            "lower" = x$fit_sum[c("theta", "theta_pred[1]"), "2.5%"],
-                            "upper" = x$fit_sum[c("theta", "theta_pred[1]"), "97.5%"])
+  # summary estimate and (random-effects model only) prediction interval for a new study
+  has_re <- x$stanDat$re == 1
+  parameters  <- c("theta", if (has_re) "theta_pred[1]")
+  summary.est <- data.frame("y"     = x$fit_sum[parameters, "50%"],
+                            "lower" = x$fit_sum[parameters, "2.5%"],
+                            "upper" = x$fit_sum[parameters, "97.5%"])
+  Nsum <- length(parameters)
 
   ################################################################################
   # specify particular summary plotting functions:
@@ -105,30 +105,30 @@ forest_plot = function(x = NULL,
 
   # need to specify the "tabular" part of the forest plot
   # in terms of a (character) matrix.
-  # Here we need 3 columns, 7 rows (including title row):
-  format <- "%.2f"     # (common format for "sprintf()" calls)
+  # Here we need 3 columns, one row per study, title and summary rows:
+  format <- paste0("%.", digits, "f")     # (common format for "sprintf()" calls)
 
-  mlabtext <- matrix("", nrow = Nstud + 3, ncol = 3)
+  mlabtext <- matrix("", nrow = Nstud + 1 + Nsum, ncol = 3)
   mlabtext[1,] <- c("Study", "Estimate", "95% CI")
-  mlabtext[,1] <- c("Study", raw.data$labels, "Summary", "Prediction")
+  mlabtext[,1] <- c("Study", as.character(labels), "Summary", if (has_re) "Prediction")
 
   mlabtext[2:(Nstud + 1),2] <- sprintf(format, raw.data$yi)
   mlabtext[2:(Nstud + 1),3] <- sprintf(paste0("[",format,", ",format,"]"),
                                        raw.data$yi-q975*sqrt(raw.data$vi),
                                        raw.data$yi+q975*sqrt(raw.data$vi))
 
-  mlabtext[(Nstud + 2):(Nstud + 3),2] <- sprintf(format, summary.est$y)
-  mlabtext[(Nstud + 2):(Nstud + 3),3] <- sprintf(paste0("[",format,", ",format,"]"),
+  mlabtext[(Nstud + 2):(Nstud + 1 + Nsum),2] <- sprintf(format, summary.est$y)
+  mlabtext[(Nstud + 2):(Nstud + 1 + Nsum),3] <- sprintf(paste0("[",format,", ",format,"]"),
                                                  summary.est$lower, summary.est$upper)
 
 
   horizl <- list(grid::gpar(col="black"), grid::gpar(col="darkgrey"), grid::gpar(col="black"))
-  names(horizl) <- as.character(c(2,(Nstud + 2),(Nstud + 4)))
+  names(horizl) <- as.character(c(2,(Nstud + 2),(Nstud + 2 + Nsum)))
 
 
   fn.ci_sum <- list(NULL)
   fn.ci_sum[[Nstud + 2]] <- fpDrawSummary
-  fn.ci_sum[[Nstud + 3]] <- fpDrawPred
+  if (has_re) fn.ci_sum[[Nstud + 3]] <- fpDrawPred
   for(i in 1:(Nstud + 1)) {
     fn.ci_sum[[i]] = forestplot::fpDrawSummaryCI
   }
@@ -139,7 +139,7 @@ forest_plot = function(x = NULL,
                                boxsize = boxsize,
                                new_page = TRUE,
                                align = c("l", "c", "c"),
-                               is.summary=c(TRUE, rep(FALSE,Nstud), TRUE, TRUE),
+                               is.summary=c(TRUE, rep(FALSE,Nstud), rep(TRUE,Nsum)),
                                mean  = c(NA, raw.data$yi, summary.est$y),
                                lower = c(NA, raw.data$yi - q975 * sqrt(raw.data$vi),
                                          summary.est$lower),
@@ -155,7 +155,7 @@ forest_plot = function(x = NULL,
   plot(res)
 
   # add heterogeneity phrase at bottom left:
-  if (heterogeneity) {
+  if (heterogeneity && has_re) {
     tau <- round(summarize_tau(x), digits)
     formatstring <- paste0("%.", digits, "f")
     tauphrase <- sprintf(paste0("Heterogeneity (tau): ",formatstring,

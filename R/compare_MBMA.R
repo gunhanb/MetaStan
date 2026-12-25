@@ -1,12 +1,12 @@
 #' Compare MBMA fits using LOO-IC
 #'
-#' Takes a vector of \code{MBMA_stan} fits and give
+#' Takes a list of \code{MBMA_stan} fits and give
 #' the model comparison results based on LOO-IC criteria. This
 #' is useful to compare different dose-response models. The function
 #' depends on \code{loo_compare} function from \code{loo} package.
 #'
 #'
-#' @param model_list A vector of \code{MBMA_stan} object.
+#' @param model_list A list of \code{MBMA_stan} objects (or of their \code{stanfit} objects).
 #' @param digits An integer indicating the number of decimal places.
 #' @param ... Further arguments passed to or from other methods.
 #' @references Vehtari, A, A Gelman, and J Gabry (Sept. 2017).
@@ -15,6 +15,11 @@
 #' @seealso \code{loo::loo_compare}
 #' @export
 compare_MBMA <- function(model_list, digits = 2, ...) {
+
+    if (inherits(model_list, "MBMA_stan") || !is.list(model_list)) {
+      stop("Function argument \"model_list\" must be a list of MBMA_stan objects !!!")
+    }
+    model_list <- lapply(model_list, function(x) if (inherits(x, "MBMA_stan")) x$fit else x)
 
     log_lik_list <- lapply(model_list, loo::extract_log_lik)
     # optional but recommended

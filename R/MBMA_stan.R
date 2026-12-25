@@ -3,7 +3,10 @@
 #' `MBMA_stan` fits a model-based meta-analysis model using Stan.
 #'
 #' @export
-#' @param data An object of `create_MBMA_dat`.
+#' @param data Data frame created by `create_MetaStan_dat`. Its long format needs the columns
+#' `responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
+#' `exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).
+#' Each study must have exactly one placebo arm (dose = 0).
 #' @param Pred_doses A numerical vector specifying the doses which prediction will be made.
 #' @param mu_prior A numerical vector specifying the parameter of the normal prior
 #' density for baseline risks, first value is parameter for mean, second is for standard deviation.
@@ -119,6 +122,12 @@ MBMA_stan = function(data = NULL,
   ################ prepare data
   data_long <- cbind(ID = 1:nrow(data_long), data_long)
   dose <- as.numeric(as.character(data_long$dose))
+
+  # The model describes effects versus placebo
+  n_placebo <- table(factor(data_long$study)[dose == 0])
+  if (anyNA(dose) || any(n_placebo != 1)) {
+    stop("Each study must have exactly one placebo arm (dose = 0), and no missing doses !!!")
+  }
 
   if (missing(Pred_doses)) {
     Pred_doses <- seq(from = 0, to = max(dose, na.rm = TRUE), length.out = 30)

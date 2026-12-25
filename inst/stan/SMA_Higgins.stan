@@ -29,7 +29,7 @@ data {
 
   // count data, link=log=3
   array[Nobs] int<lower=0> count;
-  vector[Nobs]    exposure;
+  vector[Nobs]    exposure;                    // on the log scale (offset)
 
   // Priors
   vector[2] mu_prior;                         // Prior parameters for mu
@@ -58,7 +58,7 @@ data {
 parameters {
   vector[Nobs] mu;                             // baseline risks (log odds)
   real theta;                               // relative treatment effect (log odds ratio)
-  array[re] vector[Nobs] u;                          // individual treatment effects
+  array[re] vector[max(st)] u;                       // individual treatment effects (one per study)
   array[re] real<lower=0> tau;                        // heterogeneity stdev.
   array[mreg] vector[ncov] beta;                      // beta coeffients in meta-regression
 }
@@ -78,7 +78,7 @@ transformed parameters {
 
     } else {
 
-      for(j in 1:ncov) {
+      for(j in 2:ncov) {   // the first covariate is already in temp
         for(i in 1:Nobs) {
           beta_cov[st[i]] = temp[st[i]] + beta[1,j] * cov[j,st[i]];
           temp[st[i]] = beta_cov[st[i]];
@@ -133,8 +133,8 @@ model {
       // latent variable (random effects)
       u[1] ~ normal(0, 1);
       } else {
-      // random effect distribution
-      u[1] ~ normal(d, tau[1]);
+      // random effect distribution: study-specific treatment effects
+      u[1] ~ normal(theta, tau[1]);
       }
     }
   // prior distributions

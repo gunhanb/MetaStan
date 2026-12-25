@@ -1,6 +1,30 @@
 # MetaStan 1.0.1
 
-This is a maintenance release. The user interface and the statistical models are unchanged.
+This is a maintenance release. The function arguments and the default models are unchanged.
+
+## Bug fixes which change results
+
+* `meta_stan()` with `ncp = FALSE` returned wrong results: the random effects were not centered
+  at the treatment effect `theta`. The default (`ncp = TRUE`) was not affected.
+* Poisson likelihood: `exposure` is now given on the original scale (e.g. person-years), as in
+  `metastan_data()`. Before, it was undocumented that the logarithm had to be given.
+  **Existing code which uses log exposures must be changed.**
+* `MBMA_stan()` with normal likelihood: the pointwise log-likelihood, and hence the LOO-IC, was wrong.
+* `MBMA_stan()` returned wrong results if the placebo arm was not the first arm of a study.
+
+## Other bug fixes
+
+* `MBMA_stan()` works with `re = FALSE` and with `ncp = FALSE`. Before, it stopped with an error.
+* `compare_MBMA()` accepts a list of `MBMA_stan` objects, as documented. Lists of `stanfit`
+  objects still work.
+* `forest_plot()` supports normal and Poisson likelihoods and fixed-effects models, and
+  uses the argument `digits` for all numbers.
+* Missing outcomes (e.g. due to wrong `armVars`) and studies without exactly one placebo arm
+  in `MBMA_stan()` give informative error messages.
+* The Stan output of `MBMA_stan()` no longer contains the matrices `Sigma` and `Sigma_chol`, and
+  the one of `meta_stan()` no longer contains unused elements of `u`.
+
+## Maintenance
 
 * Stan programs use the new array syntax, since the old one was removed in Stan 2.33.
   `rstan` (>= 2.26.0) is now required.

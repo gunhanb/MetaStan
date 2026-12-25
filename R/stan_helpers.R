@@ -35,12 +35,29 @@ prepare_outcome <- function(data_long, likelihood) {
          " when likelihood is \"", likelihood, "\" !!!", call. = FALSE)
   }
 
+  if (anyNA(data_long[columns])) {
+    stop("Column(s) ", paste0("\"", columns, "\"", collapse = ", "), " must not contain ",
+         "missing values !!! Is argument \"armVars\" of create_MetaStan_dat() correct?",
+         call. = FALSE)
+  }
+
   zeros <- array(rep(0, nrow(data_long)))
   ones  <- array(rep(1, nrow(data_long)))
   outcome <- list(y = zeros, y_se = zeros,
                   r = zeros, n = ones,
                   count = zeros, exposure = zeros)
   outcome[names(columns)] <- as.list(data_long[columns])
+
+  # The Stan programs need the offset, i.e. exposure on the log scale
+  if (likelihood == "poisson") {
+    if (any(outcome$exposure <= 0)) {
+      stop("Column \"exposure\" must be positive (e.g. person-years, not on the log scale) !!!",
+           call. = FALSE)
+    }
+    message("Note: \"exposure\" is expected on the original scale (e.g. person-years). ",
+            "Up to MetaStan 1.0.0, it had to be given on the log scale.")
+    outcome$exposure <- log(outcome$exposure)
+  }
   outcome
 }
 
@@ -86,4 +103,23 @@ print_estimate <- function(title, x, parameter, digits) {
   cat(title, "\n", sep = "")
   print(round(x$fit_sum[parameter, c("mean", "2.5%", "50%", "97.5%")], digits))
   cat("\n")
+}
+
+# Used by forest_plot(): observed treatment effects (yi) and their variances (vi),
+# on the scale of theta. Arms are ordered as control, treatment within each study.
+observed_effects <- function(stanDat) {
+  control   <- stanDat$t == 0
+  treatment <- stanDat$t == 1
+
+  switch(names(LIKELIHOOD_CODES)[stanDat$link],
+         normal   = data.frame(yi = stanDat$y[treatment] - stanDat$y[control],
+                               vi = stanDat$y_se[treatment]^2 + stanDat$y_se[control]^2),
+         binomial = metafor::escalc(measure = "OR",
+                                    ai = stanDat$r[treatment], n1i = stanDat$n[treatment],
+                                    ci = stanDat$r[control],   n2i = stanDat$n[control]),
+         poisson  = metafor::escalc(measure = "IRR",
+                                    x1i = stanDat$count[treatment],
+                                    t1i = exp(stanDat$exposure[treatment]),
+                                    x2i = stanDat$count[control],
+                                    t2i = exp(stanDat$exposure[control])))
 }

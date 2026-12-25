@@ -37,7 +37,7 @@ data {
 
   // count data, link=log=3
   array[Nobs] int<lower=0> count;
-  vector[Nobs]    exposure;
+  vector[Nobs]    exposure;                    // on the log scale (offset)
 
   // Priors
   vector[2] mu_prior;
@@ -76,6 +76,10 @@ transformed data{
 
   real<lower=0> maxdose;
 
+  // Cholesky factor of the correlation matrix of the random effects:
+  // effects of the same study share the placebo arm, hence correlation is 0.5
+  matrix[max(ndose), max(ndose)] Corr_chol;
+
   if(dose_response == 1) {
     emax = 0;
     hill = 0;
@@ -95,6 +99,8 @@ transformed data{
 
   maxdose = max(dose);
 
+  Corr_chol = cholesky_decompose(add_diag(rep_matrix(0.5, max(ndose), max(ndose)), 0.5));
+
 }
 
 
@@ -103,14 +109,13 @@ parameters {
   real alpha;
   array[emax] real<lower=0, upper=1.5> ED50_raw;
   array[hill] real<lower=0.5, upper=10> gamma;              // Hill parameter
-  vector[Nobs - Nst] u;
+  // random effects: standardized (ncp = 1) or study-specific effects versus placebo (ncp = 0)
+  vector[re ? Nobs - Nst : 0] u;
   array[re] real<lower=0> tau;
 }
 
 transformed parameters{
   vector[Nobs - Nst] delta_param;
-  cov_matrix[max(ndose)] Sigma;
-  matrix[max(ndose), max(ndose)] Sigma_chol;
   vector[Nobs] md;
   vector[Nobs] delta;
   vector[Nobs] theta;
@@ -127,65 +132,51 @@ transformed parameters{
     if(dose_response == 4) {md[i] = (alpha * dose[i]^gamma[1])/
     (ED50[1]^gamma[1] + dose[i]^gamma[1]);}                                           // Sigmoidal Emax
   }
-  // Covariance matrix
-  for(i in 1:max(ndose)){
-    Sigma[i,i] = tau[1]^2;
-    for(j in i+1:max(ndose)) {
-      Sigma[i,j] = (tau[1]^2)/2;
-      Sigma[j,i] = Sigma[i,j];
+  // Effects versus placebo, for each active arm
+  if(re == 0) {                 // fixed-effects model
+    delta_param = md[t_ndx];
+  } else if(ncp == 0) {         // centered parametrization
+    delta_param = u;
+  } else {                      // non-centered parametrization
+    int pos;
+    pos = 1;
+    for (j in 1:Nst) {
+      int k;                    // number of active arms
+      k = ndose[j] - 1;
+      delta_param[pos:(pos+k-1)] = md[t_ndx[pos:(pos+k-1)]] +
+        tau[1] * (Corr_chol[1:k, 1:k] * u[pos:(pos+k-1)]);
+      pos = pos + k;
     }
   }
 
-  Sigma_chol = cholesky_decompose(Sigma);
-
-  {
-      int pos_delta;
-      int pos_md;
-      pos_delta = 1;
-      pos_md = 2;
-      for (j in 1:Nst) {
-        if (ndose[j] == 2) { // two arm trials
-          delta_param[pos_delta] = md[pos_md] + tau[1] * u[pos_delta];
-        } else {           // multi-arm trials
-            delta_param[pos_delta:(pos_delta+ndose[j]-2)] = md[pos_md:(pos_md+ndose[j]-2)] +
-            Sigma_chol[1:(ndose[j]-1), 1:(ndose[j]-1)] * u[pos_delta:(pos_delta+ndose[j]-2)];
-        }
-        pos_delta = pos_delta + ndose[j] - 1;
-        pos_md    = pos_md + ndose[j];
-
-      }
-
-  }
   for (i in 1:Nst)
     delta[b_ndx[i]] = 0;
   for (i in 1:(Nobs-Nst))
     delta[t_ndx[i]] = delta_param[i];
 
-  if(re) {
-    if (ncp) {
-      for(i in 1:Nobs)
-        theta[i] = mu[st[i]] + delta[i];
-    }
-  }
+  for(i in 1:Nobs)
+    theta[i] = mu[st[i]] + delta[i];
 
 }
 
 model {
 
-    {
-      int pos_delta;
-      pos_delta = 1;
+  // random effects distribution
+  if(re) {
+    if(ncp) {
+      u ~ normal(0, 1);
+    } else {
+      int pos;
+      pos = 1;
       for (j in 1:Nst) {
-        if (ndose[j] == 2) { // two arm trials
-          u[pos_delta] ~ normal(0,1);
-        } else {           // multi-arm trials
-            u[pos_delta:(pos_delta+ndose[j]-2)] ~ normal(0,1);
-        }
-        pos_delta = pos_delta + ndose[j] - 1;
-
+        int k;                  // number of active arms
+        k = ndose[j] - 1;
+        u[pos:(pos+k-1)] ~ multi_normal_cholesky(md[t_ndx[pos:(pos+k-1)]],
+                                                 tau[1] * Corr_chol[1:k, 1:k]);
+        pos = pos + k;
       }
     }
-
+  }
 
   // prior distributions
   mu    ~ normal(mu_prior[1], mu_prior[2]);
@@ -204,9 +195,11 @@ model {
   if(hill == 1) {gamma[1]  ~ normal(gamma_prior[1], gamma_prior[2])T[0,];}
 
   // prior for tau
-  if(tau_prior_dist == 1)  tau[1] ~ normal(0, tau_prior)T[0,];
-  if(tau_prior_dist == 2)  tau[1] ~ uniform(0, tau_prior);
-  if(tau_prior_dist == 3)  tau[1] ~ cauchy(0, tau_prior)T[0,];
+  if(re) {
+    if(tau_prior_dist == 1)  tau[1] ~ normal(0, tau_prior)T[0,];
+    if(tau_prior_dist == 2)  tau[1] ~ uniform(0, tau_prior);
+    if(tau_prior_dist == 3)  tau[1] ~ cauchy(0, tau_prior)T[0,];
+  }
 
   // likelihood
   if(link == 1) y ~ normal(theta, y_se);
@@ -235,12 +228,13 @@ generated quantities {
     if(dose_response == 4) {md_pred[i] = (alpha * Pred_doses[i]^gamma[1])/
     (ED50[1]^gamma[1] + Pred_doses[i]^gamma[1]);}                                           // Sigmoidal Emax
 
-    delta_pred[i] = normal_rng(mean_mu + md_pred[i], tau[1]);
+    delta_pred[i] = mean_mu + md_pred[i];
+    if(re) delta_pred[i] = normal_rng(delta_pred[i], tau[1]);
     Pred_probs[i] = inv_logit(delta_pred[i]);
   }
 
   for (s in 1:Nobs) {
-    if(link == 1)  log_lik[s] = normal_lpdf(y | theta[s], y_se[s]);
+    if(link == 1)  log_lik[s] = normal_lpdf(y[s] | theta[s], y_se[s]);
     if(link == 2)  log_lik[s] = binomial_logit_lpmf(r[s] | n[s], theta[s]);
     if(link == 3)  log_lik[s] = poisson_log_lpmf(count[s] | exposure[s] + theta[s]);
   }

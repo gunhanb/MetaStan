@@ -27,7 +27,10 @@ MBMA_stan(
 )
 }
 \arguments{
-\item{data}{An object of `create_MBMA_dat`.}
+\item{data}{Data frame created by `create_MetaStan_dat`. Its long format needs the columns
+`responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
+`exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).
+Each study must have exactly one placebo arm (dose = 0).}
 
 \item{likelihood}{A string specifying the likelihood of distributions defining the statistical
 model. Options include "normal", "binomial", and "Poisson".}

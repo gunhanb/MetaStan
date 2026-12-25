@@ -3,7 +3,9 @@
 #' `meta_stan` fits a meta-analysis model using Stan.
 #'
 #' @export
-#' @param data Data frame created by `create_MetaStan_dat`
+#' @param data Data frame created by `create_MetaStan_dat`. Its long format needs the columns
+#' `responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
+#' `exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).
 #' @param mu_prior A numerical vector specifying the parameter of the normal prior
 #' density for baseline risks, first value is parameter for mean, second is for standard deviation.
 #' Default is c(0, 10).
