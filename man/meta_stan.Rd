@@ -23,22 +23,25 @@ meta_stan(
   iter = 2000,
   warmup = 1000,
   adapt_delta = 0.95,
+  transformation = "none",
   ...
 )
 }
 \arguments{
-\item{data}{Data frame created by `create_MetaStan_dat`}
+\item{data}{Data frame created by `create_MetaStan_dat`. Its long format needs the columns
+`responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
+`exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).}
 
 \item{likelihood}{A string specifying the likelihood function defining the statistical
 model. Options include  `normal`, `binomial`, and `Poisson`.}
 
 \item{mu_prior}{A numerical vector specifying the parameter of the normal prior
-density for baseline risks, first value is parameter for mean, second is for variance.
+density for baseline risks, first value is parameter for mean, second is for standard deviation.
 Default is c(0, 10).}
 
 \item{theta_prior}{A numerical vector specifying the parameter of the normal prior
 density for treatment effect estimate, first value is parameter for mean, second
-is for variance. Default is NULL.}
+is for standard deviation. Default is NULL.}
 
 \item{tau_prior}{A numerical value specifying the standard dev. of the prior density
 for heterogeneity stdev. Default is 0.5.}
@@ -49,7 +52,7 @@ half-cauchy prior.}
 
 \item{beta_prior}{A numerical vector specifying the parameter of the normal prior
 density for beta coefficients in a meta-regression model, first value is parameter for mean, second
-is for variance. Default is c(0, 100).}
+is for standard deviation. Default is c(0, 100).}
 
 \item{delta}{A numerical value specifying the upper bound of the a priori interval for
 treatment effect on odds ratio scale (\emph{Guenhan et al (2020)}). This is used to calculate
@@ -92,13 +95,34 @@ you should not need to change adapt_delta unless you see a warning message about
 divergent transitions, in which case you can increase adapt_delta from the
 default to a value closer to 1 (e.g. from 0.95 to 0.99, or from 0.99 to 0.999, etc).}
 
-\item{...}{Further arguments passed to or from other methods.}
+\item{transformation}{A string specifying the scale of the treatment effect for the
+binomial likelihood. Options include `none` (default, log odds ratio), `relative_risk` (log
+relative risk) and `risk_difference` (risk difference, `delta` cannot be used).}
+
+\item{...}{Further arguments passed to `rstan::sampling`.}
 }
 \value{
 an object of class `MetaStan`.
 }
 \description{
 `meta_stan` fits a meta-analysis model using Stan.
+}
+\details{
+Pairwise meta-analysis: if all studies have two arms, `theta` is the treatment effect,
+i.e. mean difference (normal), log odds ratio (binomial) or log rate ratio
+(Poisson likelihood). See `transformation` for relative risks and risk differences.
+
+Single-arm studies: if all studies have one arm (e.g. proportions or prevalences), `theta` is the
+pooled mean (normal), log odds (binomial) or log rate (Poisson likelihood). In this case,
+`mu_prior`, `param`, `delta` and `transformation` are not used, and `theta_prior`
+must be specified.
+
+Relative risks and risk differences: event probabilities must be between 0 and 1. Therefore, the
+prior of the baseline `mu` is truncated accordingly. `mu` is on the log risk or
+risk scale, respectively. For risk differences, `theta`, `tau` and their priors are on the
+probability scale. Hence, a smaller `tau_prior` than the default (e.g. 0.1) is recommended.
+If studies are very large and Stan warns about the maximum treedepth or low effective sample
+sizes, use `ncp = FALSE`. For few or small studies, the default `ncp = TRUE` is preferable.
 }
 \examples{
 \dontrun{
@@ -129,6 +153,22 @@ meta.reg.stan  <- meta_stan(data = dat_MetaStan,
                            cov = dat.Berkey1995$Latitude)
 
 print(meta.reg.stan)
+
+## Relative risk instead of odds ratio
+rr.stan <- meta_stan(data = dat_MetaStan,
+                     likelihood = "binomial",
+                     transformation = "relative_risk",
+                     theta_prior = c(0, 10))
+print(rr.stan)
+
+## Single-arm studies: event probabilities in the control groups
+dat_single <- create_MetaStan_dat(dat = data.frame(r1 = dat.Berkey1995$r1,
+                                                   n1 = dat.Berkey1995$n1, nd = 1),
+                                  armVars = c(responders = "r", sampleSize = "n"))
+single.stan <- meta_stan(data = dat_single,
+                         likelihood = "binomial",
+                         theta_prior = c(0, 10))
+print(single.stan)
 }
 
 }

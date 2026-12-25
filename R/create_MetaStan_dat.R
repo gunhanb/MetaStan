@@ -32,54 +32,31 @@ create_MetaStan_dat <- function(dat = NULL,
                                             sampleSize = "n"),
                                 nArmsVar = "nd") {
 
-  if(is.null(dat$nd)) {dat$nd = 2}
+  # Pairwise meta-analysis datasets have no such column: all studies have two arms
+  if (is.null(dat$nd)) { dat$nd <- 2 }
 
-  studyNames = 1:nrow(dat)
-  patterns = c("%s", "%s%d")
-  studyVars = c()
-  treatmentNames = NA
-  colsOrNA <- function(row, cols) {
-    rval <- rep(NA, length(cols))
-    sel <- cols %in% colnames(row)
-    rval[sel] <- row[cols[sel]]
-    rval
+  nArms <- dat[[nArmsVar]]
+  if (is.null(nArms)) {
+    stop("Column \"", nArmsVar, "\" (argument \"nArmsVar\") is not found in the data !!!")
   }
 
-  nArmsCol <- sprintf(patterns[1], nArmsVar)
-  studyCols <- sprintf(patterns[1], studyVars)
+  # Study (row of dat) and arm number for each row of the long dataset
+  study <- rep(1:nrow(dat), times = nArms)
+  arm   <- sequence(nArms)
 
-  out <- do.call(rbind, lapply(1:nrow(dat), function(i) {
-    row <- dat[i, ]
-    na <- row[nArmsCol]
-    studyEntries <- row[studyCols]
-    names(studyEntries) <- names(studyVars)
-    do.call(rbind, lapply(1:unlist(na), function(j) {
-      armCols <- sprintf(patterns[2], armVars, j)
-      armEntries <- colsOrNA(row, armCols)
-      names(armEntries) <- names(armVars)
-      c(list(study = i), studyEntries, armEntries)
-    }))
-  }))
-
-  colNames <- colnames(out)
-  out <- lapply(colnames(out), function(col) {
-    unlist(out[, col])
-  })
-  names(out) <- colNames
-
-  out[["study"]] <- studyNames[out[["study"]]]
-  if (all(!is.na(treatmentNames))) {
-    out[["treatment"]] <- treatmentNames[out[["treatment"]]]
+  # Collect one per-arm variable, e.g. "r" from the columns r1, r2, ...
+  # (NA if dat has no such column)
+  get_arm_variable <- function(prefix) {
+    unlist(Map(function(i, j) {
+      column <- dat[[paste0(prefix, j)]]
+      if (is.null(column)) NA else column[i]
+    }, study, arm))
   }
-  datStan <- do.call(data.frame, out)
-  #####################      mtc.data.studyrow is finished
-  # Adding indicator variable
-  datStan$na <- rep(dat[[paste(nArmsVar)]], times = dat[[paste(nArmsVar)]])
 
-  final = list(data_long = datStan,
-               data_wide = dat)
+  data_long <- data.frame(study = study,
+                          lapply(armVars, get_arm_variable),
+                          na = rep(nArms, times = nArms))
 
-
-  return(final)
+  return(list(data_long = data_long,
+              data_wide = dat))
 }
-

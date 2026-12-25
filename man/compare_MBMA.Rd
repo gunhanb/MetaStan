@@ -7,14 +7,14 @@
 compare_MBMA(model_list, digits = 2, ...)
 }
 \arguments{
-\item{model_list}{A vector of \code{MBMA_stan} object.}
+\item{model_list}{A list of \code{MBMA_stan} objects (or of their \code{stanfit} objects).}
 
 \item{digits}{An integer indicating the number of decimal places.}
 
 \item{...}{Further arguments passed to or from other methods.}
 }
 \description{
-Takes a vector of \code{MBMA_stan} fits and give
+Takes a list of \code{MBMA_stan} fits and give
 the model comparison results based on LOO-IC criteria. This
 is useful to compare different dose-response models. The function
 depends on \code{loo_compare} function from \code{loo} package.

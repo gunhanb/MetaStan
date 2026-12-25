@@ -15,103 +15,39 @@ print.MBMA_stan <- function(x, digits = 2, ...) {
   cat("Maximum Rhat:", signif(x$Rhat.max, digits=digits),"\n")
   cat("Minimum Effective Sample Size:", signif(x$N_EFF.min, digits=digits),"\n\n")
 
-  cat("mu prior: Normal")
-  cat("(")
-  cat(x$data$mu_prior[1])
-  cat(",")
-  cat(x$data$mu_prior[2])
-  cat(")")
-  cat("\n")
-  cat("alpha prior: Normal")
-  cat("(")
-  cat(x$data$alpha_prior[1])
-  cat(",")
-  cat(round(x$data$alpha_prior[2], 2))
-  cat(")")
-  cat("\n")
+  stanDat       <- x$data
+  dose_response <- names(DOSE_RESPONSE_CODES)[stanDat$dose_response]
+  has_ED50      <- dose_response %in% c("emax", "sigmoidal")
+  has_gamma     <- dose_response == "sigmoidal"
+  round_sd      <- function(prior) c(prior[1], round(prior[2], 2))
 
-  if (x$data$dose_response == 3 || x$data$dose_response == 4){
-    cat("ED50 prior:")
-    cat(x$ED50_prior_dist)
-    cat("(")
-    cat(x$data$ED50_prior[1])
-    cat(",")
-    cat(round(x$data$ED50_prior[2], 2))
-    cat(")")
-    cat("\n\n")
+  print_prior("mu", " Normal", stanDat$mu_prior)
+  print_prior("alpha", " Normal", round_sd(stanDat$alpha_prior))
+  if (has_ED50) {
+    print_prior("ED50", x$ED50_prior_dist, round_sd(stanDat$ED50_prior))
+    cat("\n")
   }
-
-  if (x$data$dose_response == 4){
-    cat("gamma prior: Normal")
-    cat("(")
-    cat(x$data$gamma_prior[1])
-    cat(",")
-    cat(round(x$data$gamma_prior[2], 2))
-    cat(")")
+  if (has_gamma) {
+    print_prior("gamma", " Normal", round_sd(stanDat$gamma_prior))
+  }
+  if (stanDat$re) {
+    print_prior("tau", x$tau_prior_dist, stanDat$tau_prior)
     cat("\n")
   }
 
-
-
-
-  if (x$data$re){
-    cat("tau prior:")
-    cat(x$tau_prior_dist)
-    cat("(")
-    cat(x$data$tau_prior)
-    cat(")")
-    cat("\n\n")
+  cat("Dose-response function =",
+      if (has_gamma) "sigmoidal emax" else dose_response, "\n\n")
+  print_estimate(if (has_ED50) "Emax estimates" else "alpha estimates", x, "alpha", digits)
+  if (has_ED50) {
+    print_estimate("ED50 estimates", x, "ED50[1]", digits)
+  }
+  if (has_gamma) {
+    print_estimate("gamma estimates", x, "gamma[1]", digits)
   }
 
-
-
-  if (x$data$dose_response == 1) {
-    cat("Dose-response function = linear \n\n")
-    cat("alpha estimates\n")
-    print(round(x$fit_sum['alpha', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-
-  }
-  if (x$data$dose_response == 2) {
-    cat("Dose-response function = log-linear \n\n")
-    cat("alpha estimates\n")
-    print(round(x$fit_sum['alpha', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-
-  }
-  if (x$data$dose_response == 3) {
-    cat("Dose-response function = emax \n\n")
-    cat("Emax estimates\n")
-    print(round(x$fit_sum['alpha', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-    cat("ED50 estimates\n")
-    print(round(x$fit_sum['ED50[1]', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-
-
-  }
-  if (x$data$dose_response == 4) {
-    cat("Dose-response function = sigmoidal emax \n\n")
-    cat("Emax estimates\n")
-    print(round(x$fit_sum['alpha', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-    cat("ED50 estimates\n")
-    print(round(x$fit_sum['ED50[1]', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-    cat("gamma estimates\n")
-    print(round(x$fit_sum['gamma[1]', -c(2, 3, 5, 7, 9, 10)], digits))
-    cat("\n")
-
-  }
-
-
-  if (x$data$re == TRUE){
- #   cat("Heterogeneity stdev (tau)\n")
- #   print(round(x$fit_sum['tau[1]', -c(2, 3, 5, 7, 9, 10)], digits))
-    mcmc = coda::mcmc.list(rstan::As.mcmc.list(x$fit, pars = c("tau[1]")))
-    tau_int = HDInterval::hdi(mcmc, credMass = 0.95)
-    print(round(c(tau_int[1], x$fit_sum['tau[1]', "50%"], tau_int[2]), digits))
-
+  if (stanDat$re) {
+    # lower limit, median and upper limit of the heterogeneity stdev (tau)
+    print(round(unname(summarize_tau(x)), digits))
   }
 
   return(invisible())

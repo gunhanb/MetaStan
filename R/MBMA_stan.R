@@ -2,14 +2,25 @@
 #'
 #' `MBMA_stan` fits a model-based meta-analysis model using Stan.
 #'
+#' Treatment effects are modelled relative to the reference arm of each study, which is the
+#' arm with the lowest dose. If all studies include placebo (dose = 0), these are effects versus
+#' placebo. For studies without placebo, the expected effect of dose d is f(d) - f(d_ref),
+#' where f is the dose-response function and d_ref is the lowest dose of the study. Then,
+#' `mu` (and its prior) refers to the response in the reference arm. Predictions for
+#' doses below the lowest dose, including dose = 0, are extrapolations which rely on f.
+#'
 #' @export
-#' @param data An object of `create_MBMA_dat`.
+#' @param data Data frame created by `create_MetaStan_dat`. Its long format needs the columns
+#' `responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
+#' `exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).
+#' The arm with the lowest dose is the reference arm of a study. Usually, this is placebo (dose = 0).
+#' See Details for studies without placebo.
 #' @param Pred_doses A numerical vector specifying the doses which prediction will be made.
 #' @param mu_prior A numerical vector specifying the parameter of the normal prior
-#' density for baseline risks, first value is parameter for mean, second is for variance.
+#' density for baseline risks, first value is parameter for mean, second is for standard deviation.
 #' Default is c(0, 10).
 #' @param alpha_prior A numerical vector specifying the parameter of the normal prior
-#' density for the alpha parameter, first value is parameter for mean, second is for variance.
+#' density for the alpha parameter, first value is parameter for mean, second is for standard deviation.
 #' Default is c(0, 10). Needed for linear and linear log-dose models.
 #' @param Emax_prior A numerical vector specifying the parameter of the normal prior
 #' density for Emax parameter, first value is parameter for mean, second
@@ -106,167 +117,89 @@ MBMA_stan = function(data = NULL,
                      warmup = 1000,
                      adapt_delta = 0.95,
                      ...) {
-  ################ check likelihood used
-  if(is.null(likelihood) == TRUE){
-    stop("Function argument \"likelihood\" must be specified !!!")
+  ################ check arguments
+  link <- option_to_code(likelihood, LIKELIHOOD_CODES, "likelihood")
+  dose_response_num <- option_to_code(dose_response, DOSE_RESPONSE_CODES, "dose_response")
+  tau_prior_dist_num <- option_to_code(tau_prior_dist, TAU_PRIOR_CODES, "tau_prior_dist")
+  ED50_prior_dist_num <- option_to_code(ED50_prior_dist, ED50_PRIOR_CODES, "ED50_prior_dist")
+
+  data_wide <- data$data_wide
+  data_long <- data$data_long
+  if (!is.data.frame(data_long)) { stop("Data MUST be a data frame!!!") }
+
+  ################ prepare data
+  data_long <- cbind(ID = 1:nrow(data_long), data_long)
+  dose <- as.numeric(as.character(data_long$dose))
+
+  # Reference arm of each study: lowest dose (usually placebo)
+  if (anyNA(dose)) { stop("Data must not contain missing doses !!!") }
+  lowest_dose  <- stats::ave(dose, data_long$study, FUN = min)
+  is_reference <- dose == lowest_dose
+  if (any(table(data_long$study[is_reference]) != 1)) {
+    stop("The lowest dose (reference, usually placebo) must be unique in each study !!!")
   }
-
-  if (likelihood %in% c("binomial", "normal", "poisson") == FALSE) {
-    stop("Function argument \"likelihood\" must be equal to \"binomial\" or \"normal\" or \"poisson\"!!!")
+  if (any(lowest_dose > 0)) {
+    message("Note: ", length(unique(data_long$study[lowest_dose > 0])), " studies have no ",
+            "placebo arm (dose = 0). Their lowest dose is used as the reference.")
   }
-
-  ################ check model used
-  if (dose_response %in% c("linear", "log-linear", "emax", "sigmoidal") == FALSE) {
-    stop("Function argument \"dose-response\" must be equal to \"linear\" or \"log-linear\" or \"emax\" or
-         \"sigmoidal\" !!!")
-  }
-
-  ################ check data
-  data_wide = data$data_wide
-  data = data$data_long
-
-  if (!is.data.frame(data)) { stop("Data MUST be a data frame!!!") }
-
 
   if (missing(Pred_doses)) {
-  Pred_doses = seq(from = 0, to = max(as.numeric(as.character(data$dose)),
-                                      na.rm = TRUE), length.out =  30)
-
+    Pred_doses <- seq(from = 0, to = max(dose, na.rm = TRUE), length.out = 30)
   }
 
-
-  ################ check prior for heterogeneity parameter
-  if(is.null(tau_prior_dist) == TRUE){
-    stop("Function argument \"half-normal\" or \"uniform\" or \"half-cauchy\" must be specified !!!")
+  # In Stan, "alpha" is the slope of the (log-)linear models, and Emax otherwise
+  if (dose_response %in% c("emax", "sigmoidal")) {
+    alpha_prior <- Emax_prior
   }
 
-  ################ prior for heterogeneity
-  if(tau_prior_dist == "half-normal") { tau_prior_dist_num = 1 }
-  if(tau_prior_dist == "uniform")     { tau_prior_dist_num = 2 }
-  if(tau_prior_dist == "half-cauchy") { tau_prior_dist_num = 3 }
+  stanDat <- c(list(Nobs = nrow(data_long),
+                    link = link,
+                    st = data_long$study,
+                    Nst = max(data_long$study),
+                    dose = dose,
+                    ndose = data_wide$nd,
+                    Npred = length(Pred_doses),
+                    Pred_doses = Pred_doses),
+               prepare_outcome(data_long, likelihood),
+               list(maxdose = max(dose),
+                    mu_prior = mu_prior,
+                    alpha_prior = alpha_prior,
+                    ED50_prior = ED50_prior,
+                    gamma_prior = gamma_prior,
+                    ED50_prior_dist = ED50_prior_dist_num,
+                    tau_prior = tau_prior,
+                    tau_prior_dist = tau_prior_dist_num,
+                    dose_response = dose_response_num,
+                    re = as.numeric(re),
+                    ncp = as.numeric(ncp),
+                    b_ndx = data_long$ID[is_reference],     # reference arms
+                    t_ndx = data_long$ID[!is_reference]))   # other arms
 
-  if(ED50_prior_dist == "functional") { ED50_prior_dist_num = 1 }
-  if(ED50_prior_dist == "half-normal") { ED50_prior_dist_num = 2 }
+  ################ fit the model
+  fit <- rstan::sampling(stanmodels$MBMA,
+                         data = stanDat,
+                         chains = chains,
+                         iter = iter,
+                         warmup = warmup,
+                         control = list(adapt_delta = adapt_delta),
+                         ...)
 
-
-  if(likelihood == "normal")   { link = 1 }
-  if(likelihood == "binomial") { link = 2 }
-  if(likelihood == "poisson")  { link = 3 }
-
-  if(dose_response == "linear")     { dose_response = 1 }
-  if(dose_response == "log-linear") { dose_response = 2 }
-  if(dose_response == "emax")       { dose_response = 3 }
-  if(dose_response == "sigmoidal")  { dose_response = 4 }
-
-
-  ################ Create a list to be used with Stan
-  Nobs = nrow(data)
-
-  y <- array(rep(0,Nobs))
-  y_se <- array(rep(0,Nobs))
-  r   <- array(rep(0,Nobs))
-  n <- array(rep(1,Nobs))
-  count <- array(rep(0, Nobs))
-  exposure <- array(rep(0, Nobs))
-
-  if(likelihood == "binomial") {
-    r = data$responders
-    n = data$sampleSize
+  if (fit@mode != 0) {
+    stop("Sampling failed. See the messages of Stan above !!!")
   }
-  if(likelihood == "normal") {
-    y = data$mean
-    y_se = data$std.err
-  }
-  if(likelihood == "poisson") {
-    count = data$count
-    exposure = data$exposure
-  }
+  fit_sum     <- rstan::summary(fit)$summary
+  convergence <- check_convergence(fit)
 
-  if(re == TRUE)   {re = 1}
-  if(re == FALSE)  {re = 0}
-  if(ncp == TRUE)  {ncp = 1}
-  if(ncp == FALSE) {ncp = 0}
-  ## Create a list to be used with Stan
-  data = cbind(ID = 1:nrow(data), data)
-  b_ndx = data[data$dose == 0, ]$ID
-  t_ndx = data[data$dose != 0, ]$ID
-
-  if(dose_response == 1 || dose_response == 2) {alpha_Emax_prior = alpha_prior}
-  if(dose_response == 3 || dose_response == 4)    {alpha_Emax_prior = Emax_prior}
-
-
-  stan_dat_long <- list(Nobs = Nobs,
-                        link = link,
-                        st = data$study,
-                        Nst = max(data$study),
-                        dose = as.numeric(as.character(data$dose)),
-                        ndose = data_wide$nd,
-                        Npred = length(Pred_doses),
-                        Pred_doses = Pred_doses,
-                        y = y,
-                        y_se = y_se,
-                        r = r,
-                        n = n,
-                        count = count,
-                        exposure = exposure,
-                        maxdose = max(as.numeric(data$dose)),
-                        mu_prior = mu_prior,
-                        alpha_prior = alpha_Emax_prior,
-                        ED50_prior = ED50_prior,
-                        gamma_prior = gamma_prior,
-                        ED50_prior_dist = ED50_prior_dist_num,
-                        tau_prior = tau_prior,
-                        tau_prior_dist = tau_prior_dist_num,
-                        dose_response = dose_response,
-                        re = re,
-                        ncp = ncp,
-                        b_ndx = b_ndx,
-                        t_ndx = t_ndx)
-
-
-
-  ## Fitting the model
-  fit = rstan::sampling(stanmodels$MBMA,
-                        data = stan_dat_long,
-                        chains = chains,
-                        iter = iter,
-                        warmup = warmup,
-                        control = list(adapt_delta = adapt_delta),
-                        ...)
-
-
-  ## MODEL FINISHED
-  fit_sum   <- rstan::summary(fit)$summary
-  Rhat.max  <- max(fit_sum[,"Rhat"], na.rm=TRUE)
-  N_EFF.min <- min(fit_sum[,"n_eff"], na.rm=TRUE)
-
-  if(Rhat.max > 1.1)
-    warning("Maximal Rhat > 1.1. Consider increasing meta_stan MCMC parameters.")
-
-  ## finally include a check if the Stan NuTS sample had any
-  ## divergence in the sampling phase, these are not supposed to
-  ## happen and can often be avoided by increasing adapt_delta
-  sampler_params <- rstan::get_sampler_params(fit, inc_warmup=FALSE)
-  n_divergent <- sum(sapply(sampler_params, function(x) sum(x[,'divergent__'])) )
-  if(n_divergent > 0) {
-    warning(paste("In total", n_divergent, "divergent transitions occured during the sampling
-                  phase.\nPlease consider increasing adapt_delta closer to 1."))
-  }
-
-
-  out = list(fit = fit,
-             fit_sum = fit_sum,
-             data = stan_dat_long,
-             data_wide = data_wide,
-             data_long = data,
-             Rhat.max = Rhat.max,
-             N_EFF.min = N_EFF.min,
-             tau_prior_dist = tau_prior_dist,
-             ED50_prior_dist = ED50_prior_dist)
-
+  out <- list(fit = fit,
+              fit_sum = fit_sum,
+              data = stanDat,
+              data_wide = data_wide,
+              data_long = data_long,
+              Rhat.max = convergence$Rhat.max,
+              N_EFF.min = convergence$N_EFF.min,
+              tau_prior_dist = tau_prior_dist,
+              ED50_prior_dist = ED50_prior_dist)
   class(out) <- "MBMA_stan"
 
   return(out)
-
 }
-

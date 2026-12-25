@@ -16,66 +16,52 @@ print.meta_stan <- function(x, digits = 2, ...) {
   cat("Maximum Rhat:", signif(x$Rhat.max, digits=3),"\n")
   cat("Minimum Effective Sample Size:", signif(x$N_EFF.min, digits=digits),"\n\n")
 
-  cat("mu prior: Normal")
-  cat("(")
-  cat(x$stanDat$mu_prior[1])
-  cat(",")
-  cat(x$stanDat$mu_prior[2])
-  cat(")")
-  cat("\n")
-  cat("theta prior: Normal")
-  cat("(")
-  cat(x$stanDat$theta_prior[1])
-  cat(",")
-  cat(round(x$stanDat$theta_prior[2], 2))
-  cat(")")
-  cat("\n")
-
-  if (x$stanDat$mreg){
-    cat("beta prior: Normal")
-    cat("(")
-    cat(x$stanDat$beta_prior[1])
-    cat(",")
-    cat(x$stanDat$beta_prior[2])
-    cat(")")
-    cat("\n")
+  stanDat <- x$stanDat
+  single_arm <- isTRUE(x$single_arm)
+  if (!single_arm) {
+    print_prior("mu", " Normal", stanDat$mu_prior)
   }
-  if (x$stanDat$re){
-    cat("tau prior:")
-    cat(x$tau_prior_dist)
-    cat("(")
-    cat(x$stanDat$tau_prior)
-    cat(")")
-    cat("\n\n")
+  print_prior("theta", " Normal", c(stanDat$theta_prior[1], round(stanDat$theta_prior[2], 2)))
+  if (stanDat$mreg) {
+    print_prior("beta", " Normal", stanDat$beta_prior)
   }
-
-  cat("Treatment effect (theta) estimates\n")
-  print(round(x$fit_sum['theta', -c(2, 3, 5, 7, 9, 10)], digits))
-  cat("\n")
-
-  if (x$stanDat$mreg){
-    cat("Beta coeffients\n")
-    print(round(x$fit_sum['beta[1,1]', -c(2, 3, 5, 7, 9, 10)], digits))
+  if (stanDat$re) {
+    print_prior("tau", x$tau_prior_dist, stanDat$tau_prior)
     cat("\n")
   }
 
-  if (x$stanDat$re){
-    cat("Heterogeneity stdev (tau)\n")
-    if (x$interval.type == "shortest"){
-      mcmc = coda::mcmc.list(rstan::As.mcmc.list(x$fit, pars = c("tau[1]")))
-      tau_int = HDInterval::hdi(mcmc, credMass = 0.95)
-      temp = matrix(round(c(x$fit_sum['tau[1]', 1], tau_int[1],
-                            x$fit_sum['tau[1]', "50%"], tau_int[2]), digits), ncol = 4)
-      colnames(temp) = c("Mean", "Lower", "50%", "Upper")
-      print(temp)
+  if (single_arm) {
+    scale <- c("mean", "log odds", "log rate")[stanDat$link]
+    print_estimate(paste0("Pooled estimate (theta), ", scale, " scale"), x, "theta", digits)
+    if (stanDat$link != 1) {
+      # quantiles can be transformed directly (unlike the mean)
+      back_transform <- if (stanDat$link == 2) stats::plogis else exp
+      cat(if (stanDat$link == 2) "Pooled proportion\n" else "Pooled rate\n")
+      print(signif(back_transform(x$fit_sum["theta", c("2.5%", "50%", "97.5%")]), digits + 1))
+      cat("\n")
+    }
+  } else if (stanDat$link > 3) {
+    print_estimate(paste0("Treatment effect (theta) estimates, ",
+                          EFFECT_MEASURES[[x$transformation]], " scale"), x, "theta", digits)
+  } else {
+    print_estimate("Treatment effect (theta) estimates", x, "theta", digits)
+  }
+  if (stanDat$mreg) {
+    print_estimate("Beta coeffients", x, "beta[1,1]", digits)
+  }
 
+  if (stanDat$re) {
+    if (x$interval.type == "shortest") {
+      cat("Heterogeneity stdev (tau)\n")
+      tau <- summarize_tau(x)
+      print(round(cbind("Mean"  = x$fit_sum["tau[1]", "mean"],
+                        "Lower" = tau[["lower"]],
+                        "50%"   = tau[["median"]],
+                        "Upper" = tau[["upper"]]), digits))
     } else {
-
-      print(round(x$fit_sum['tau[1]', -c(2, 3, 5, 7, 9, 10)], digits))
-
+      print_estimate("Heterogeneity stdev (tau)", x, "tau[1]", digits)
     }
   }
-
 
   return(invisible())
 }
