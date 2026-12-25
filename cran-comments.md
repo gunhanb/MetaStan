@@ -1,3 +1,23 @@
+## MetaStan 1.1.0
+
+This is an update of MetaStan 1.0.0. In this submission, I have
+* updated the Stan programs to the new array syntax, which is required since Stan 2.33
+* fixed bugs in the "meta_stan", "MBMA_stan", "compare_MBMA" and "forest_plot" functions
+* added relative risks, risk differences and single-arm studies to "meta_stan", and
+  dose-response data without placebo to "MBMA_stan"
+
+All changes are listed in NEWS.md.
+
+## Test environments
+* win-builder (devel, 2026-12-24 r91153, and release, R 4.6.2)
+* local macOS install, R 4.6.2
+
+## R CMD check results
+There were no ERRORs or WARNINGs or NOTEs.
+
+## Reverse dependencies
+There are no reverse dependencies on CRAN.
+
 
 In this submission, I have re-written some code, extend some functionalities, and add unit tests.
 
