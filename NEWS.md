@@ -1,6 +1,14 @@
-# MetaStan 1.0.1
+# MetaStan 1.1.0
 
-This is a maintenance release. The function arguments and the default models are unchanged.
+The default models of version 1.0.0 are unchanged.
+
+## New features
+
+* `meta_stan()` supports relative risks and risk differences for binomial data, using the new
+  argument `transformation` (#13). Based on a contribution by Ryan Field (#14).
+* `meta_stan()` supports single-arm studies, e.g. proportions, prevalences, means or rates (#9).
+* `MBMA_stan()` supports studies without a placebo arm: the lowest dose of each study is the
+  reference (#4).
 
 ## Bug fixes which change results
 
@@ -14,13 +22,14 @@ This is a maintenance release. The function arguments and the default models are
 
 ## Other bug fixes
 
+* `plot()` for `MBMA_stan` objects works for studies with more than four arms.
 * `MBMA_stan()` works with `re = FALSE` and with `ncp = FALSE`. Before, it stopped with an error.
 * `compare_MBMA()` accepts a list of `MBMA_stan` objects, as documented. Lists of `stanfit`
   objects still work.
 * `forest_plot()` supports normal and Poisson likelihoods and fixed-effects models, and
   uses the argument `digits` for all numbers.
-* Missing outcomes (e.g. due to wrong `armVars`) and studies without exactly one placebo arm
-  in `MBMA_stan()` give informative error messages.
+* Missing outcomes (e.g. due to wrong `armVars`) and failed sampling
+  give informative error messages.
 * The Stan output of `MBMA_stan()` no longer contains the matrices `Sigma` and `Sigma_chol`, and
   the one of `meta_stan()` no longer contains unused elements of `u`.
 

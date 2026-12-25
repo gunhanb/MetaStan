@@ -7,6 +7,11 @@ TAU_PRIOR_CODES      <- c("half-normal" = 1, "uniform" = 2, "half-cauchy" = 3)
 ED50_PRIOR_CODES     <- c("functional" = 1, "half-normal" = 2)
 DOSE_RESPONSE_CODES  <- c("linear" = 1, "log-linear" = 2, "emax" = 3, "sigmoidal" = 4)
 
+# Options of "transformation" in meta_stan(), and the scale of theta
+EFFECT_MEASURES <- c("none" = "log odds ratio",
+                     "relative_risk" = "log relative risk",
+                     "risk_difference" = "risk difference")
+
 # Translate a user-facing option (e.g. "binomial") to its Stan code (e.g. 2)
 option_to_code <- function(value, codes, argument) {
   if (is.null(value)) {
@@ -105,21 +110,56 @@ print_estimate <- function(title, x, parameter, digits) {
   cat("\n")
 }
 
-# Used by forest_plot(): observed treatment effects (yi) and their variances (vi),
-# on the scale of theta. Arms are ordered as control, treatment within each study.
-observed_effects <- function(stanDat) {
+# Initial values of the relative risk and risk difference models: no treatment effect,
+# and all arms at the pooled risk
+risk_inits <- function(stanDat) {
+  p_pooled <- (sum(stanDat$r) + 0.5) / (sum(stanDat$n) + 1)
+  Nst <- max(stanDat$st)
+  function() {
+    inits <- list(theta = 0)
+    if (stanDat$re) {
+      inits$tau <- array(min(0.1, stanDat$tau_prior / 2), dim = 1)
+    }
+    if (stanDat$re && !stanDat$ncp) {
+      inits$logit_control   <- array(stats::qlogis(p_pooled), dim = Nst)
+      inits$logit_treatment <- inits$logit_control
+    } else {
+      inits$mu_raw <- array(if (stanDat$link == 4) log(p_pooled) else p_pooled, dim = Nst)
+      if (stanDat$re) { inits$u <- array(0, dim = c(1, Nst)) }
+    }
+    if (stanDat$mreg) { inits$beta <- array(0, dim = c(1, stanDat$ncov)) }
+    inits
+  }
+}
+
+# Used by forest_plot(): observed effects (yi) and their variances (vi) on the scale
+# of theta. Arms are ordered as control, treatment within each study.
+observed_effects <- function(stanDat, single_arm = FALSE) {
+  if (single_arm) {
+    return(switch(stanDat$link,
+                  data.frame(yi = stanDat$y, vi = stanDat$y_se^2),
+                  metafor::escalc(measure = "PLO", xi = stanDat$r, ni = stanDat$n),
+                  metafor::escalc(measure = "IRLN", xi = stanDat$count,
+                                  ti = exp(stanDat$exposure))))
+  }
+
   control   <- stanDat$t == 0
   treatment <- stanDat$t == 1
+  binomial_effects <- function(measure) {
+    metafor::escalc(measure = measure,
+                    ai = stanDat$r[treatment], n1i = stanDat$n[treatment],
+                    ci = stanDat$r[control],   n2i = stanDat$n[control])
+  }
 
-  switch(names(LIKELIHOOD_CODES)[stanDat$link],
-         normal   = data.frame(yi = stanDat$y[treatment] - stanDat$y[control],
-                               vi = stanDat$y_se[treatment]^2 + stanDat$y_se[control]^2),
-         binomial = metafor::escalc(measure = "OR",
-                                    ai = stanDat$r[treatment], n1i = stanDat$n[treatment],
-                                    ci = stanDat$r[control],   n2i = stanDat$n[control]),
-         poisson  = metafor::escalc(measure = "IRR",
-                                    x1i = stanDat$count[treatment],
-                                    t1i = exp(stanDat$exposure[treatment]),
-                                    x2i = stanDat$count[control],
-                                    t2i = exp(stanDat$exposure[control])))
+  switch(stanDat$link,
+         data.frame(yi = stanDat$y[treatment] - stanDat$y[control],
+                    vi = stanDat$y_se[treatment]^2 + stanDat$y_se[control]^2),
+         binomial_effects("OR"),
+         metafor::escalc(measure = "IRR",
+                         x1i = stanDat$count[treatment],
+                         t1i = exp(stanDat$exposure[treatment]),
+                         x2i = stanDat$count[control],
+                         t2i = exp(stanDat$exposure[control])),
+         binomial_effects("RR"),
+         binomial_effects("RD"))
 }

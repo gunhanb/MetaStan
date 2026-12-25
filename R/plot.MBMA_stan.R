@@ -37,20 +37,14 @@ plot.MBMA_stan = function(x = MBMA.stan,...) {
 
 
 
-  ## Plot the observed probabilities
-  r = as.vector(rbind(x$data_wide$r1, x$data_wide$r2,
-                      x$data_wide$r3, x$data_wide$r4))
-  dose = as.numeric(as.vector(rbind(x$data_wide$d1, x$data_wide$d2,
-                                    x$data_wide$d3, x$data_wide$d4)))
-  n = as.vector(rbind(x$data_wide$n1, x$data_wide$n2,
-                      x$data_wide$n3, x$data_wide$n4))
-  obs.probs = r/n
+  if (x$data$link != LIKELIHOOD_CODES[["binomial"]]) {
+    stop("The dose-response plot is only available for the binomial likelihood !!!")
+  }
 
-  mydata = data.frame(dose = dose,
-                      y.obs = obs.probs,
-                      y.samplesizes = n,
-                      Study = gl(nrow(x$data_wide), 4,
-                                 labels = letters[1:nrow(x$data_wide)]))
+  ## Observed probabilities (one point per arm)
+  mydata = data.frame(dose = x$data$dose,
+                      y.obs = x$data$r / x$data$n,
+                      y.samplesizes = x$data$n)
 
   Pred_probs_args = rep(NA, times = x$data$Npred)
 

@@ -2,11 +2,19 @@
 #'
 #' `MBMA_stan` fits a model-based meta-analysis model using Stan.
 #'
+#' Treatment effects are modelled relative to the reference arm of each study, which is the
+#' arm with the lowest dose. If all studies include placebo (dose = 0), these are effects versus
+#' placebo. For studies without placebo, the expected effect of dose d is f(d) - f(d_ref),
+#' where f is the dose-response function and d_ref is the lowest dose of the study. Then,
+#' `mu` (and its prior) refers to the response in the reference arm. Predictions for
+#' doses below the lowest dose, including dose = 0, are extrapolations which rely on f.
+#'
 #' @export
 #' @param data Data frame created by `create_MetaStan_dat`. Its long format needs the columns
 #' `responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
 #' `exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).
-#' Each study must have exactly one placebo arm (dose = 0).
+#' The arm with the lowest dose is the reference arm of a study. Usually, this is placebo (dose = 0).
+#' See Details for studies without placebo.
 #' @param Pred_doses A numerical vector specifying the doses which prediction will be made.
 #' @param mu_prior A numerical vector specifying the parameter of the normal prior
 #' density for baseline risks, first value is parameter for mean, second is for standard deviation.
@@ -123,10 +131,16 @@ MBMA_stan = function(data = NULL,
   data_long <- cbind(ID = 1:nrow(data_long), data_long)
   dose <- as.numeric(as.character(data_long$dose))
 
-  # The model describes effects versus placebo
-  n_placebo <- table(factor(data_long$study)[dose == 0])
-  if (anyNA(dose) || any(n_placebo != 1)) {
-    stop("Each study must have exactly one placebo arm (dose = 0), and no missing doses !!!")
+  # Reference arm of each study: lowest dose (usually placebo)
+  if (anyNA(dose)) { stop("Data must not contain missing doses !!!") }
+  lowest_dose  <- stats::ave(dose, data_long$study, FUN = min)
+  is_reference <- dose == lowest_dose
+  if (any(table(data_long$study[is_reference]) != 1)) {
+    stop("The lowest dose (reference, usually placebo) must be unique in each study !!!")
+  }
+  if (any(lowest_dose > 0)) {
+    message("Note: ", length(unique(data_long$study[lowest_dose > 0])), " studies have no ",
+            "placebo arm (dose = 0). Their lowest dose is used as the reference.")
   }
 
   if (missing(Pred_doses)) {
@@ -158,8 +172,8 @@ MBMA_stan = function(data = NULL,
                     dose_response = dose_response_num,
                     re = as.numeric(re),
                     ncp = as.numeric(ncp),
-                    b_ndx = data_long$ID[dose == 0],     # placebo arms
-                    t_ndx = data_long$ID[dose != 0]))    # active arms
+                    b_ndx = data_long$ID[is_reference],     # reference arms
+                    t_ndx = data_long$ID[!is_reference]))   # other arms
 
   ################ fit the model
   fit <- rstan::sampling(stanmodels$MBMA,
@@ -170,6 +184,9 @@ MBMA_stan = function(data = NULL,
                          control = list(adapt_delta = adapt_delta),
                          ...)
 
+  if (fit@mode != 0) {
+    stop("Sampling failed. See the messages of Stan above !!!")
+  }
   fit_sum     <- rstan::summary(fit)$summary
   convergence <- check_convergence(fit, fit_sum)
 

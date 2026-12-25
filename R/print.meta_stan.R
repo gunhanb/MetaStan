@@ -17,7 +17,10 @@ print.meta_stan <- function(x, digits = 2, ...) {
   cat("Minimum Effective Sample Size:", signif(x$N_EFF.min, digits=digits),"\n\n")
 
   stanDat <- x$stanDat
-  print_prior("mu", " Normal", stanDat$mu_prior)
+  single_arm <- isTRUE(x$single_arm)
+  if (!single_arm) {
+    print_prior("mu", " Normal", stanDat$mu_prior)
+  }
   print_prior("theta", " Normal", c(stanDat$theta_prior[1], round(stanDat$theta_prior[2], 2)))
   if (stanDat$mreg) {
     print_prior("beta", " Normal", stanDat$beta_prior)
@@ -27,7 +30,22 @@ print.meta_stan <- function(x, digits = 2, ...) {
     cat("\n")
   }
 
-  print_estimate("Treatment effect (theta) estimates", x, "theta", digits)
+  if (single_arm) {
+    scale <- c("mean", "log odds", "log rate")[stanDat$link]
+    print_estimate(paste0("Pooled estimate (theta), ", scale, " scale"), x, "theta", digits)
+    if (stanDat$link != 1) {
+      # quantiles can be transformed directly (unlike the mean)
+      back_transform <- if (stanDat$link == 2) stats::plogis else exp
+      cat(if (stanDat$link == 2) "Pooled proportion\n" else "Pooled rate\n")
+      print(signif(back_transform(x$fit_sum["theta", c("2.5%", "50%", "97.5%")]), digits + 1))
+      cat("\n")
+    }
+  } else if (stanDat$link > 3) {
+    print_estimate(paste0("Treatment effect (theta) estimates, ",
+                          EFFECT_MEASURES[[x$transformation]], " scale"), x, "theta", digits)
+  } else {
+    print_estimate("Treatment effect (theta) estimates", x, "theta", digits)
+  }
   if (stanDat$mreg) {
     print_estimate("Beta coeffients", x, "beta[1,1]", digits)
   }

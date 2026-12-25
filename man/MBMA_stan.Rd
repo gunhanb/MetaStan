@@ -30,7 +30,8 @@ MBMA_stan(
 \item{data}{Data frame created by `create_MetaStan_dat`. Its long format needs the columns
 `responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
 `exposure` (Poisson). Exposure is given on the original scale (e.g. person-years).
-Each study must have exactly one placebo arm (dose = 0).}
+The arm with the lowest dose is the reference arm of a study. Usually, this is placebo (dose = 0).
+See Details for studies without placebo.}
 
 \item{likelihood}{A string specifying the likelihood of distributions defining the statistical
 model. Options include "normal", "binomial", and "Poisson".}
@@ -99,6 +100,14 @@ an object of class `stanfit` returned by `rstan::sampling`
 }
 \description{
 `MBMA_stan` fits a model-based meta-analysis model using Stan.
+}
+\details{
+Treatment effects are modelled relative to the reference arm of each study, which is the
+arm with the lowest dose. If all studies include placebo (dose = 0), these are effects versus
+placebo. For studies without placebo, the expected effect of dose d is f(d) - f(d_ref),
+where f is the dose-response function and d_ref is the lowest dose of the study. Then,
+`mu` (and its prior) refers to the response in the reference arm. Predictions for
+doses below the lowest dose, including dose = 0, are extrapolations which rely on f.
 }
 \examples{
 \dontrun{

@@ -114,8 +114,8 @@ test_that("Unsuitable data give informative errors.", {
   wrong_name <- create_MetaStan_dat(dat, armVars = c(responders = "y", sampleSize = "n"))
   expect_error(meta_stan(wrong_name, "binomial", delta = 250), "armVars")
 
-  no_placebo <- create_MetaStan_dat(cbind(dat, d1 = c(0, 1), d2 = 2, nd = 2))
-  expect_error(MBMA_stan(no_placebo, "binomial"), "placebo")
+  two_lowest <- create_MetaStan_dat(cbind(dat, d1 = 0, d2 = c(0, 1), nd = 2))
+  expect_error(MBMA_stan(two_lowest, "binomial"), "unique")
 
   expect_error(prepare_outcome(data.frame(count = 1, exposure = 0), "poisson"), "positive")
   expect_error(compare_MBMA(structure(list(), class = "MBMA_stan")), "list")

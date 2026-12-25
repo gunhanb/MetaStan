@@ -41,7 +41,9 @@ The return value is invisible \code{NULL}.
 Takes a \code{meta_stan} object which is obtained by function \code{meta_stan} and plot
 a forestplot, showing individual estimates along with their 95 percent credible intervals,
 resulting effect estimate and prediction interval. The effects are log odds ratios
-(binomial), mean differences (normal) or log rate ratios (Poisson likelihood). For
+(binomial), mean differences (normal) or log rate ratios (Poisson likelihood), or log
+relative risks and risk differences, if specified by \code{transformation}. For single-arm
+studies, these are log odds, means or log rates. For
 fixed-effects models, there is no prediction interval and no heterogeneity estimate.
 }
 \examples{

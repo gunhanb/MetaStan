@@ -2,6 +2,22 @@
 #'
 #' `meta_stan` fits a meta-analysis model using Stan.
 #'
+#' Pairwise meta-analysis: if all studies have two arms, `theta` is the treatment effect,
+#' i.e. mean difference (normal), log odds ratio (binomial) or log rate ratio
+#' (Poisson likelihood). See `transformation` for relative risks and risk differences.
+#'
+#' Single-arm studies: if all studies have one arm (e.g. proportions or prevalences), `theta` is the
+#' pooled mean (normal), log odds (binomial) or log rate (Poisson likelihood). In this case,
+#' `mu_prior`, `param`, `delta` and `transformation` are not used, and `theta_prior`
+#' must be specified.
+#'
+#' Relative risks and risk differences: event probabilities must be between 0 and 1. Therefore, the
+#' prior of the baseline `mu` is truncated accordingly. `mu` is on the log risk or
+#' risk scale, respectively. For risk differences, `theta`, `tau` and their priors are on the
+#' probability scale. Hence, a smaller `tau_prior` than the default (e.g. 0.1) is recommended.
+#' If studies are very large and Stan warns about the maximum treedepth or low effective sample
+#' sizes, use `ncp = FALSE`. For few or small studies, the default `ncp = TRUE` is preferable.
+#'
 #' @export
 #' @param data Data frame created by `create_MetaStan_dat`. Its long format needs the columns
 #' `responders` and `sampleSize` (binomial), `mean` and `std.err` (normal), or `count` and
@@ -52,7 +68,10 @@
 #' iterations per chain. The default is 1000.
 #' @param chains A positive integer specifying the number of Markov chains.
 #' The default is 4.
-#' @param ... Further arguments passed to or from other methods.
+#' @param transformation A string specifying the scale of the treatment effect for the
+#' binomial likelihood. Options include `none` (default, log odds ratio), `relative_risk` (log
+#' relative risk) and `risk_difference` (risk difference, `delta` cannot be used).
+#' @param ... Further arguments passed to `rstan::sampling`.
 #' @return an object of class `MetaStan`.
 #' @references Guenhan BK, Roever C, Friede T. MetaStan: An R package for meta-analysis
 #' and model-based meta-analysis using Stan. In preparation.
@@ -95,6 +114,22 @@
 #'                            cov = dat.Berkey1995$Latitude)
 #'
 #' print(meta.reg.stan)
+#'
+#' ## Relative risk instead of odds ratio
+#' rr.stan <- meta_stan(data = dat_MetaStan,
+#'                      likelihood = "binomial",
+#'                      transformation = "relative_risk",
+#'                      theta_prior = c(0, 10))
+#' print(rr.stan)
+#'
+#' ## Single-arm studies: event probabilities in the control groups
+#' dat_single <- create_MetaStan_dat(dat = data.frame(r1 = dat.Berkey1995$r1,
+#'                                                    n1 = dat.Berkey1995$n1, nd = 1),
+#'                                   armVars = c(responders = "r", sampleSize = "n"))
+#' single.stan <- meta_stan(data = dat_single,
+#'                          likelihood = "binomial",
+#'                          theta_prior = c(0, 10))
+#' print(single.stan)
 #' }
 #'
 meta_stan = function(data = NULL,
@@ -115,6 +150,7 @@ meta_stan = function(data = NULL,
                      iter = 2000,
                      warmup = 1000,
                      adapt_delta = 0.95,
+                     transformation = "none",
                      ...) {
   ################ check arguments
   link <- option_to_code(likelihood, LIKELIHOOD_CODES, "likelihood")
@@ -122,6 +158,17 @@ meta_stan = function(data = NULL,
 
   if (!(param %in% c("Smith", "Higgins"))) {
     stop("Function argument \"param\" must be equal to \"Smith\" or \"Higgins\" !!!")
+  }
+  if (length(transformation) != 1 || !(transformation %in% names(EFFECT_MEASURES))) {
+    stop("Function argument \"transformation\" must be equal to ",
+         paste0("\"", names(EFFECT_MEASURES), "\"", collapse = " or "), " !!!")
+  }
+  if (transformation != "none" && likelihood != "binomial") {
+    stop("Function argument \"transformation\" is only valid for \"binomial\" likelihood !!!")
+  }
+  if (transformation == "risk_difference" && !is.null(delta)) {
+    stop("Function argument \"delta\" assumes a ratio scale. ",
+         "Specify \"theta_prior\" for risk differences !!!")
   }
   if (is.null(delta) && is.null(theta_prior)) {
     stop("Function argument \"delta\" or \"theta_prior\" must be specified !!!")
@@ -140,6 +187,20 @@ meta_stan = function(data = NULL,
   data_long <- data$data_long
   if (!is.data.frame(data_long)) { stop("Data MUST be a data frame!!!") }
 
+  n_arms <- unique(as.vector(table(data_long$study)))
+  if (!identical(n_arms, 1L) && !identical(n_arms, 2L)) {
+    stop("Either all studies must have two arms, or all studies must have one arm !!!")
+  }
+  single_arm <- n_arms == 1
+  if (single_arm && (transformation != "none" || !is.null(delta))) {
+    stop("Function arguments \"transformation\" and \"delta\" are not available for ",
+         "single-arm studies. Specify \"theta_prior\" instead !!!")
+  }
+  if (transformation == "risk_difference" && missing(tau_prior)) {
+    message("Note: the default \"tau_prior\" (0.5) is very wide for risk differences. ",
+            "Consider a smaller value, e.g. 0.1.")
+  }
+
   ################ prepare data
   # Weakly informative prior: the odds ratio is between 1/delta and delta
   # with 95% probability (Guenhan et al, 2020, Section 3.2)
@@ -155,8 +216,10 @@ meta_stan = function(data = NULL,
   }
 
   stanDat <- c(list(Nobs = nrow(data_long),
-                    t = rep(0:1, times = nrow(data_wide)),
-                    link = link,
+                    t = if (single_arm) rep(0, nrow(data_long)) else rep(0:1, times = nrow(data_wide)),
+                    link = switch(transformation,
+                                  none = link, relative_risk = 4, risk_difference = 5),
+                    w = if (param == "Smith") 0.5 else 0,
                     st = data_long$study),
                prepare_outcome(data_long, likelihood),
                list(mu_prior = mu_prior,
@@ -171,18 +234,32 @@ meta_stan = function(data = NULL,
                     ncov = nrow(cov_matrix)))
 
   ################ fit the model
-  model <- switch(param,
-                  Smith   = stanmodels$SMA,
-                  Higgins = stanmodels$SMA_Higgins)
+  if (single_arm) {
+    model <- stanmodels$SMA_single
+  } else if (transformation != "none") {
+    model <- stanmodels$SMA_risk
+  } else {
+    model <- switch(param,
+                    Smith   = stanmodels$SMA,
+                    Higgins = stanmodels$SMA_Higgins)
+  }
 
-  fit <- rstan::sampling(model,
-                         data = stanDat,
-                         chains = chains,
-                         iter = iter,
-                         warmup = warmup,
-                         control = list(adapt_delta = adapt_delta),
-                         ...)
+  sampling_args <- list(model,
+                        data = stanDat,
+                        chains = chains,
+                        iter = iter,
+                        warmup = warmup,
+                        control = list(adapt_delta = adapt_delta),
+                        ...)
+  # Random initial values rarely give valid event probabilities
+  if (transformation != "none" && is.null(sampling_args$init)) {
+    sampling_args$init <- risk_inits(stanDat)
+  }
+  fit <- do.call(rstan::sampling, sampling_args)
 
+  if (fit@mode != 0) {
+    stop("Sampling failed. See the messages of Stan above !!!")
+  }
   fit_sum     <- rstan::summary(fit)$summary
   convergence <- check_convergence(fit, fit_sum)
 
@@ -194,7 +271,9 @@ meta_stan = function(data = NULL,
               Rhat.max = convergence$Rhat.max,
               N_EFF.min = convergence$N_EFF.min,
               interval.type = interval.type,
-              tau_prior_dist = tau_prior_dist)
+              tau_prior_dist = tau_prior_dist,
+              transformation = transformation,
+              single_arm = single_arm)
   class(out) <- "meta_stan"
 
   return(out)

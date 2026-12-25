@@ -55,10 +55,10 @@ data {
   // Prediction points in the dose-response curve
   array[Npred] real Pred_doses;
 
-  //  Indicator for placebo arm
+  //  Reference arm of each study (lowest dose, usually placebo)
   array[Nst] int<lower=1> b_ndx;
 
-  // Indicator for non-placebo arm
+  // Indicator for the other arms
   array[Nobs-Nst] int<lower=1> t_ndx;
 
   // Fixed-effects or Random-effects model: (0: fe, 1: re)
@@ -77,7 +77,7 @@ transformed data{
   real<lower=0> maxdose;
 
   // Cholesky factor of the correlation matrix of the random effects:
-  // effects of the same study share the placebo arm, hence correlation is 0.5
+  // effects of the same study share the reference arm, hence correlation is 0.5
   matrix[max(ndose), max(ndose)] Corr_chol;
 
   if(dose_response == 1) {
@@ -105,18 +105,19 @@ transformed data{
 
 
 parameters {
-  vector[Nst] mu;                             // baseline risks
+  vector[Nst] mu;                             // baseline risks: response in the reference arms
   real alpha;
   array[emax] real<lower=0, upper=1.5> ED50_raw;
   array[hill] real<lower=0.5, upper=10> gamma;              // Hill parameter
-  // random effects: standardized (ncp = 1) or study-specific effects versus placebo (ncp = 0)
+  // random effects: standardized (ncp = 1) or study-specific effects (ncp = 0)
   vector[re ? Nobs - Nst : 0] u;
   array[re] real<lower=0> tau;
 }
 
 transformed parameters{
   vector[Nobs - Nst] delta_param;
-  vector[Nobs] md;
+  vector[Nobs] md;                            // effects versus dose = 0
+  vector[Nobs - Nst] md_ref;                  // effects versus the reference arm
   vector[Nobs] delta;
   vector[Nobs] theta;
   array[emax] real<lower=0> ED50;
@@ -132,19 +133,22 @@ transformed parameters{
     if(dose_response == 4) {md[i] = (alpha * dose[i]^gamma[1])/
     (ED50[1]^gamma[1] + dose[i]^gamma[1]);}                                           // Sigmoidal Emax
   }
-  // Effects versus placebo, for each active arm
+  md_ref = md[t_ndx] - md[b_ndx[st[t_ndx]]];
+
+  // Study-specific effects versus the reference arm
   if(re == 0) {                 // fixed-effects model
-    delta_param = md[t_ndx];
+    delta_param = md_ref;
   } else if(ncp == 0) {         // centered parametrization
     delta_param = u;
   } else {                      // non-centered parametrization
     int pos;
     pos = 1;
     for (j in 1:Nst) {
-      int k;                    // number of active arms
+      int k;                    // number of arms besides the reference arm
       k = ndose[j] - 1;
-      delta_param[pos:(pos+k-1)] = md[t_ndx[pos:(pos+k-1)]] +
-        tau[1] * (Corr_chol[1:k, 1:k] * u[pos:(pos+k-1)]);
+      if(k > 0)
+        delta_param[pos:(pos+k-1)] = md_ref[pos:(pos+k-1)] +
+          tau[1] * (Corr_chol[1:k, 1:k] * u[pos:(pos+k-1)]);
       pos = pos + k;
     }
   }
@@ -169,10 +173,11 @@ model {
       int pos;
       pos = 1;
       for (j in 1:Nst) {
-        int k;                  // number of active arms
+        int k;                  // number of arms besides the reference arm
         k = ndose[j] - 1;
-        u[pos:(pos+k-1)] ~ multi_normal_cholesky(md[t_ndx[pos:(pos+k-1)]],
-                                                 tau[1] * Corr_chol[1:k, 1:k]);
+        if(k > 0)
+          u[pos:(pos+k-1)] ~ multi_normal_cholesky(md_ref[pos:(pos+k-1)],
+                                                   tau[1] * Corr_chol[1:k, 1:k]);
         pos = pos + k;
       }
     }
@@ -216,12 +221,16 @@ generated quantities {
   vector[Nobs] log_lik;                                        // pointwise log-likelihood contribution
 
 
-  mean_mu = mean(mu);
+  // mean response for dose = 0
+  mean_mu = mean(mu - md[b_ndx]);
 
-  Pred_probs[1] = inv_logit(mean(mu));
-  md_pred[1] = 0;
-  delta_pred[1] = 0;
-  for(i in 2:num_elements(Pred_doses)) {
+  for(i in 1:num_elements(Pred_doses)) {
+    if(Pred_doses[i] == 0) {
+      md_pred[i] = 0;
+      delta_pred[i] = 0;
+      Pred_probs[i] = inv_logit(mean_mu);
+      continue;
+    }
     if(dose_response == 1) {md_pred[i] = (alpha * Pred_doses[i]);}                        // linear
     if(dose_response == 2) {md_pred[i] = (alpha * log(Pred_doses[i] + 1));}               // log-linear
     if(dose_response == 3) {md_pred[i] = (alpha * Pred_doses[i])/(ED50[1] + Pred_doses[i]);} // Emax
