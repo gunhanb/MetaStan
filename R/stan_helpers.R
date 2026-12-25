@@ -66,14 +66,24 @@ prepare_outcome <- function(data_long, likelihood) {
   outcome
 }
 
-# Largest Rhat and smallest effective sample size, with warnings if the
-# sampler did not converge or had divergent transitions
-check_convergence <- function(fit, fit_sum) {
-  Rhat.max  <- max(fit_sum[, "Rhat"], na.rm = TRUE)
-  N_EFF.min <- min(fit_sum[, "n_eff"], na.rm = TRUE)
+# Largest Rhat and smallest effective sample size (bulk or tail) of all parameters, with
+# warnings if the sampler did not converge or had divergent transitions.
+# Thresholds: Vehtari et al (2021), doi:10.1214/20-BA1221
+check_convergence <- function(fit) {
+  draws <- as.array(fit)                       # iterations x chains x parameters
+  diagnostic <- function(f) {
+    values <- apply(draws, 3, function(x) f(matrix(x, ncol = dim(draws)[2])))
+    values[is.finite(values)]                  # constants have no diagnostics
+  }
+  Rhat.max  <- max(diagnostic(rstan::Rhat))
+  N_EFF.min <- min(diagnostic(rstan::ess_bulk), diagnostic(rstan::ess_tail))
+  N_EFF.required <- 100 * dim(draws)[2]
 
-  if (Rhat.max > 1.1) {
-    warning("Maximal Rhat > 1.1. Consider increasing meta_stan MCMC parameters.",
+  if (Rhat.max > 1.01 || N_EFF.min < N_EFF.required) {
+    warning("The chains may not have converged: maximal Rhat is ", signif(Rhat.max, 4),
+            " (should be at most 1.01), minimal effective sample size is ", round(N_EFF.min),
+            " (should be at least ", N_EFF.required, ").\n",
+            "Consider increasing iter and warmup, or changing ncp.",
             call. = FALSE)
   }
 

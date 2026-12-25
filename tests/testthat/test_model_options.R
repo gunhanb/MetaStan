@@ -120,3 +120,25 @@ test_that("Unsuitable data give informative errors.", {
   expect_error(prepare_outcome(data.frame(count = 1, exposure = 0), "poisson"), "positive")
   expect_error(compare_MBMA(structure(list(), class = "MBMA_stan")), "list")
 })
+
+test_that("A warning is given only if the chains did not converge.", {
+  skip_on_cran()
+
+  convergence_warnings <- function(...) {
+    messages <- character()
+    withCallingHandlers(
+      fit <- meta_stan(BCG(), "binomial", theta_prior = c(0, 10), seed = 1, refresh = 0, ...),
+      warning = function(w) {
+        messages <<- c(messages, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+    list(fit = fit, n = sum(grepl("may not have converged", messages)))
+  }
+  good <- convergence_warnings()
+  poor <- convergence_warnings(iter = 60, warmup = 30)
+
+  expect_equal(good$n, 0)
+  expect_lte(good$fit$Rhat.max, 1.01)
+  expect_gte(good$fit$N_EFF.min, 400)
+  expect_equal(poor$n, 1)
+})

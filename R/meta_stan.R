@@ -261,7 +261,7 @@ meta_stan = function(data = NULL,
     stop("Sampling failed. See the messages of Stan above !!!")
   }
   fit_sum     <- rstan::summary(fit)$summary
-  convergence <- check_convergence(fit, fit_sum)
+  convergence <- check_convergence(fit)
 
   out <- list(fit = fit,
               fit_sum = fit_sum,

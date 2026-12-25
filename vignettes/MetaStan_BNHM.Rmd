@@ -113,6 +113,38 @@ Note that this model corresponds to Model 4 in Jackson et al (2018).
 Please see Günhan, Röver, and Friede (2020) and Jackson et al (2018) for complete model descriptions.
 
 
+## Relative risks and risk differences
+By default, the treatment effect is a log odds ratio. Relative risks and risk differences are available by the argument `transformation`:
+
+```{r rrFit, results="hide"}
+rr.BCG.stan <- meta_stan(data = dat_MetaStan,
+                         likelihood = "binomial",
+                         transformation = "relative_risk",
+                         theta_prior = c(0, 10))
+```
+
+```{r rrPrint}
+print(rr.BCG.stan)
+```
+
+## Single-arm studies
+If all studies have only one arm, the proportions, means or rates are pooled. For example, the risks in the control groups of the BCG trials:
+
+```{r singleFit, results="hide"}
+dat_control <- create_MetaStan_dat(dat = data.frame(r1 = dat.Berkey1995$r1,
+                                                    n1 = dat.Berkey1995$n1, nd = 1),
+                                   armVars = c(responders = "r", sampleSize = "n"))
+control.BCG.stan <- meta_stan(data = dat_control,
+                              likelihood = "binomial",
+                              theta_prior = c(0, 10),
+                              tau_prior = 1)
+```
+
+```{r singlePrint}
+print(control.BCG.stan)
+```
+
+
 # References
 Günhan, BK, Röver, C, and Friede, T (2020). "Random-effects meta-analysis of few
 studies involving rare events". In: Research Synthesis Methods 11.1, pp. 74-90. DOI:

@@ -10,6 +10,10 @@ The default models of version 1.0.0 are unchanged.
 * `MBMA_stan()` supports studies without a placebo arm: the lowest dose of each study is the
   reference (#4).
 
+* Convergence checks follow current recommendations (Vehtari et al, 2021): a warning is given if
+  the rank-normalized Rhat is larger than 1.01 (before 1.1), or if the bulk or tail effective
+  sample size is smaller than 100 per chain. Hence, warnings may be more frequent.
+
 ## Bug fixes which change results
 
 * `meta_stan()` with `ncp = FALSE` returned wrong results: the random effects were not centered
